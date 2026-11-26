@@ -8,8 +8,10 @@
 #include "TrackerDevice.hpp"
 #include "TrackerRole.hpp"
 
+#include <algorithm>
 #include <utility>
 
+#include <linalg.h>
 #include <nlohmann/json.hpp>
 #include <solarxr_protocol/generated/all_generated.h>
 
@@ -18,14 +20,20 @@ using namespace solarxr_protocol::datatypes;
 
 namespace SlimeVRDriver {
 
-vr::EVRInitError VRDriver::Init(vr::IVRDriverContext* pDriverContext) {
-    VR_INIT_SERVER_DRIVER_CONTEXT(pDriverContext);
+vr::EVRInitError VRDriver::Init(vr::IVRDriverContext* context) {
+    VR_INIT_SERVER_DRIVER_CONTEXT(context);
 
     // The logger can only retrieve the log level from VRSettings after we've
     // initialised the driver context, but we construct the logger before then.
     logger_->UpdateLogLevel();
 
     logger_->Info("version " GIT_DESC);
+
+    try {
+        hooking_ = std::make_shared<Hooking>(logger_, context);
+    } catch (std::exception& e) {
+        logger_->Error("Error initialising hooking: {}", e.what());
+    }
 
     try {
         auto openvr_config_path = Paths::GetOpenVRConfigPath().string();
@@ -189,7 +197,7 @@ void VRDriver::RunPoseRequestThread(std::stop_token stop) {
         vr::ETrackedPropertyError universe_error;
         uint64_t universe = properties->GetUint64Property(hmd_prop_container, vr::Prop_CurrentUniverseId_Uint64, &universe_error);
         if (universe_error == vr::ETrackedPropertyError::TrackedProp_Success) {
-            if (!current_universe_.has_value() || current_universe_.value().first != universe) {
+            if (!current_universe_ || current_universe_->first != universe) {
                 auto result = SearchUniverses(universe);
                 if (result.has_value()) {
                     current_universe_.emplace(universe, result.value());
@@ -255,6 +263,7 @@ void VRDriver::RunPoseRequestThread(std::stop_token stop) {
                 }
 
                 BodyPart role = GetRoleForDevice(index);
+                device.role = role;
 
                 // Send add message for device
                 auto add_tracker_msg = driver_protocol::CreateAddTrackerRequest(fbb, fbb.CreateString(serial), fbb.CreateString(name), fbb.CreateString(manufacturer), role);
@@ -402,12 +411,30 @@ void VRDriver::RunFrame() {
     }
 }
 
+void VRDriver::FireDriverSettingsRequest() {
+    flatbuffers::FlatBufferBuilder fbb(256);
+    auto driver_settings_req = rpc::CreateDriverSettingsRequest(fbb);
+    auto msg_header = rpc::CreateRpcMessageHeader(fbb, flatbuffers::nullopt, flatbuffers::nullopt, rpc::RpcMessage::DriverSettingsRequest, driver_settings_req.Union());
+    auto msgs = fbb.CreateVector({ msg_header });
+    auto bundle = CreateMessageBundle(fbb, 0, msgs, 0);
+    fbb.Finish(bundle);
+    bridge_->SendMessage(fbb);
+}
+
 void VRDriver::OnBridgeMessage(const data_feed::DataFeedMessageHeader*) {
     // Ignored
 }
 void VRDriver::OnBridgeMessage(const rpc::RpcMessageHeader* msg) {
     using solarxr_protocol::rpc::RpcMessage;
     switch (msg->message_type()) {
+    case RpcMessage::DriverSettingsResponse: {
+        auto resp = msg->message_as<rpc::DriverSettingsResponse>();
+        if (hooking_) {
+            hooking_->SetControllerTrackingFallbackEnabled(resp->controller_tracking_fallback());
+        }
+
+        break;
+    }
     case RpcMessage::BoneRoutingSettingsResponse: {
         auto resp = msg->message_as<rpc::BoneRoutingSettingsResponse>();
 
@@ -461,6 +488,39 @@ void VRDriver::OnBridgeMessage(const rpc::RpcMessageHeader* msg) {
 
         break;
     }
+    case RpcMessage::ResetStatusResponse: {
+        auto resp = msg->message_as<rpc::ResetStatusResponse>();
+        if (resp->reset_type() != rpc::ResetType::FULL)
+            break;
+
+        auto lifecycle = resp->lifecycle();
+        switch (lifecycle) {
+        case rpc::ResetLifecycle::RUNNING:
+            // Reset just started, or is counting down
+            // Disable tracking fallback so when the reset is done we can re-calculate the offset.
+            hooking_->SetControllerTrackingFallbackEnabled(false);
+            logger_->Info("Full reset pending, disabling controller tracking fallback temporarily");
+            break;
+        case rpc::ResetLifecycle::CANCELED:
+        case rpc::ResetLifecycle::FAILED: {
+            FireDriverSettingsRequest();
+            break;
+        }
+        case rpc::ResetLifecycle::DONE: {
+            auto body_parts = resp->body_parts();
+
+            bool left_hand_included = body_parts == nullptr || body_parts->size() == 0 || std::ranges::contains(body_parts->cbegin(), body_parts->cend(), BodyPart::LEFT_HAND);
+            bool right_hand_included = body_parts == nullptr || body_parts->size() == 0 || std::ranges::contains(body_parts->cbegin(), body_parts->cend(), BodyPart::RIGHT_HAND);
+
+            calculate_raw_pose_offset_next_skeleton_frame_[0] = left_hand_included;
+            calculate_raw_pose_offset_next_skeleton_frame_[1] = right_hand_included;
+            logger_->Info("Full reset finished, queued offset update (left {}, right {})", left_hand_included, right_hand_included);
+            break;
+        }
+        }
+
+        break;
+    }
     default:
         break;
     }
@@ -501,17 +561,19 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
         auto status = resp->status();
         logger_->Info("Got HandshakeResponse with status={}", driver_protocol::EnumNameHandshakeStatus(status));
         if (status == driver_protocol::HandshakeStatus::ACCEPTED) {
+            using flatbuffers::nullopt;
             flatbuffers::FlatBufferBuilder fbb(256);
 
+            auto driver_settings_req = rpc::CreateDriverSettingsRequest(fbb);
             // See accompanying server commit: https://github.com/SlimeVR/SlimeVR-Server/commit/8750da085582070a70eed18205ea17f1bd9ba9d3
-#if 0
-            auto bone_routing_req = rpc::CreateBoneRoutingSettingsRequest(fbb);
-            auto rpc_msg_header = rpc::CreateRpcMessageHeader(fbb, flatbuffers::nullopt, flatbuffers::nullopt, rpc::RpcMessage::BoneRoutingSettingsRequest, bone_routing_req.Union());
-            auto msgs = fbb.CreateVector({ rpc_msg_header });
+            // auto bone_routing_req = rpc::CreateBoneRoutingSettingsRequest(fbb);
+            auto msgs = fbb.CreateVector({
+                rpc::CreateRpcMessageHeader(fbb, nullopt, nullopt, rpc::RpcMessage::DriverSettingsRequest, driver_settings_req.Union()),
+                // rpc::CreateRpcMessageHeader(fbb, nullopt, nullopt, rpc::RpcMessage::BoneRoutingSettingsRequest, bone_routing_req.Union()),
+            });
             auto bundle = CreateMessageBundle(fbb, 0, msgs, 0);
             fbb.Finish(bundle);
             bridge_->SendMessage(fbb);
-#endif
 
             driver_connection_active_.test_and_set();
             driver_connection_active_.notify_all();
@@ -550,36 +612,97 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
     case DriverMessage::SkeletonUpdate: {
         auto update = msg->message_as<driver_protocol::SkeletonUpdate>();
         auto bones = update->bones();
+
+        // So we can fire-off the DriverSettingsRequest later
+        bool calculated_raw_pose_offset = false;
+
         for (auto bone : *bones) {
             auto body_part = bone->body_part();
             if (body_part == BodyPart::NONE || body_part == BodyPart::HEAD)
                 continue;
 
+            auto device = GetDevice(body_part);
+            const datatypes::math::Quat* orientation = bone->orientation();
+            const datatypes::math::Vec3f* tail_position = bone->tail_position();
+            const datatypes::math::Vec3f* linear_velocity = bone->linear_velocity();
+            const datatypes::math::Vec3f* angular_velocity = bone->angular_velocity();
+
+            if (hooking_ && (body_part == BodyPart::LEFT_HAND || body_part == BodyPart::RIGHT_HAND)) {
+                hooking_->UpdateHandPose(body_part, *tail_position, *orientation);
+
+                //! @todo Make this less ugly
+                const size_t idx = body_part == BodyPart::LEFT_HAND ? 0 : 1;
+
+                // Notify hooking of the new hand bone to raw pose offset
+                if (calculate_raw_pose_offset_next_skeleton_frame_[idx]) {
+                    // Find the controller
+                    auto device = std::ranges::find(feeder_devices_, body_part, &DeviceData::role);
+
+                    if (device != feeder_devices_.cend()) {
+                        vr::TrackedDeviceIndex_t device_index = device - feeder_devices_.cbegin();
+                        vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
+                        vr::VRServerDriverHost()->GetRawTrackedDevicePoses(0.f, poses, device_index + 1);
+
+                        const vr::TrackedDevicePose_t& pose = poses[device_index];
+                        vr::HmdVector3_t pos = GetPosition(pose.mDeviceToAbsoluteTracking);
+                        vr::HmdQuaternion_t rot = GetRotation(pose.mDeviceToAbsoluteTracking);
+                        if (current_universe_) {
+                            current_universe_->second.Apply(pos, rot);
+                        }
+
+                        linalg::vec<float, 3> lpos(pos.v[0], pos.v[1], pos.v[2]);
+                        linalg::vec<float, 3> ltpos(tail_position->x(), tail_position->y(), tail_position->z());
+                        linalg::vec<double, 4> lrot(rot.x, rot.y, rot.z, rot.w);
+                        linalg::vec<double, 4> lort(orientation->x(), orientation->y(), orientation->z(), orientation->w());
+
+                        auto pos_offset = lpos - ltpos;
+                        auto rot_offset = lrot * qinv(lort);
+
+                        hooking_->UpdateOffset(body_part, pos_offset, rot_offset);
+                        logger_->Info("Updated hand bone->raw offset for {}", EnumNameBodyPart(body_part));
+                    } else {
+                        logger_->Info("Unable to update hand bone->raw offset: couldn't find device in feeder_devices_");
+                        for (const auto& device : feeder_devices_) {
+                            logger_->Info("\t{}", EnumNameBodyPart(device.role));
+                        }
+                    }
+
+                    calculate_raw_pose_offset_next_skeleton_frame_[idx] = false;
+                    calculated_raw_pose_offset = true;
+                }
+
+                // Disable and skip hand device if we're using hand trackers to take-over controller tracking
+                if (hooking_->ControllerTrackingFallbackEnabled()) {
+                    if (device) {
+                        device->UpdateStatus(TrackerStatus::DISCONNECTED);
+                    }
+
+                    continue;
+                }
+            }
+
             bool tracker_enabled = body_part_mask_ & (static_cast<uint64_t>(1) << std::to_underlying(body_part));
             if (!tracker_enabled)
                 continue;
 
-            auto device = GetDevice(body_part);
-
             if (!device) {
-                device = std::make_shared<TrackerDevice>(logger_, GetSerial(body_part), body_part);
+                device = std::make_shared<TrackerDevice>(logger_, hooking_, GetSerial(body_part), body_part);
                 if (!AddDevice(device)) {
                     continue;
                 }
 
-                device->UpdateStatus(TrackerStatus::OK);
                 if (const auto battery = queued_bone_battery_.extract(body_part)) {
                     const BatteryInfo& info = battery.mapped();
                     device->UpdateBattery(static_cast<float>(info.level) / 100.f, info.charging);
                 }
             }
 
-            const datatypes::math::Quat* orientation = bone->orientation();
-            const datatypes::math::Vec3f* tail_position = bone->tail_position();
-            const datatypes::math::Vec3f* linear_velocity = bone->linear_velocity();
-            const datatypes::math::Vec3f* angular_velocity = bone->angular_velocity();
-
+            device->UpdateStatus(TrackerStatus::OK);
             device->UpdatePose(orientation, tail_position, linear_velocity, angular_velocity);
+        }
+
+        if (calculated_raw_pose_offset) {
+            FireDriverSettingsRequest();
         }
 
         break;

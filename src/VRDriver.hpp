@@ -20,6 +20,7 @@
 #include <solarxr_protocol/generated/all_generated.h>
 
 #include "CoordinateUtils.hpp"
+#include "Hooking.hpp"
 #include "Logger.hpp"
 #include "bridge/BridgeClient.hpp"
 
@@ -72,6 +73,13 @@ private:
     std::jthread pose_request_thread_;
     void RunPoseRequestThread(std::stop_token stop);
 
+    // Flags to tell hooking to re-calculate hand bone to raw pose offset
+    //! @todo Make this less ugly
+    bool calculate_raw_pose_offset_next_skeleton_frame_[2]{};
+    // Helper to queue up re-enabling of controller tracking fallback, since we do it when DriverSettingsResponse is received
+    //! @todo Maybe revisit this later to see if there's a better mechanism..
+    void FireDriverSettingsRequest();
+
     uint64_t body_part_mask_ = 0;
     void OnBridgeMessage(const solarxr_protocol::data_feed::DataFeedMessageHeader* msg);
     void OnBridgeMessage(const solarxr_protocol::rpc::RpcMessageHeader* msg);
@@ -80,6 +88,7 @@ private:
 
     solarxr_protocol::datatypes::BodyPart GetRoleForDevice(vr::TrackedDeviceIndex_t index) const;
 
+    std::shared_ptr<Hooking> hooking_ = nullptr;
     std::shared_ptr<BridgeClient> bridge_ = nullptr;
     std::shared_ptr<Logger> logger_ = std::make_shared<Logger>("slimevr-openvr-driver.log");
 

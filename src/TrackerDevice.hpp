@@ -10,13 +10,14 @@
 #include <openvr_driver.h>
 #include <solarxr_protocol/generated/all_generated.h>
 
+#include "Hooking.hpp"
 #include "Logger.hpp"
 
 namespace SlimeVRDriver {
 
 class TrackerDevice : public IVRDevice {
 public:
-    TrackerDevice(std::shared_ptr<Logger> logger, std::string serial, solarxr_protocol::datatypes::BodyPart body_part);
+    TrackerDevice(std::shared_ptr<Logger> logger, std::shared_ptr<Hooking> hooking, std::string serial, solarxr_protocol::datatypes::BodyPart body_part);
     ~TrackerDevice() = default;
 
     // Inherited via IVRDevice
@@ -41,6 +42,7 @@ public:
 
 private:
     std::shared_ptr<Logger> logger_;
+    std::shared_ptr<Hooking> hooking_;
 
     std::atomic<vr::TrackedDeviceIndex_t> device_index_ = vr::k_unTrackedDeviceIndexInvalid;
     std::string serial_;
