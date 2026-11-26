@@ -5,6 +5,7 @@
 #include "Paths.hpp"
 #include "Threading.hpp"
 
+#include <chrono>
 #include <solarxr_protocol/generated/all_generated.h>
 #include <system_error>
 
@@ -80,7 +81,20 @@ void BridgeTransport::OnRecv(std::span<uint8_t> event) {
     }
     if (auto driver_msgs = bundle->driver_msgs()) {
         for (auto msg : *driver_msgs) {
-            logger_->Trace("Got message DriverMessage::{}", EnumNameDriverMessage(msg->message_type()));
+
+            // rate-limit SkeletonUpdate logs because they're annoying while debugging ..
+            if (msg->message_type() == solarxr_protocol::driver_protocol::DriverMessage::SkeletonUpdate) {
+                using namespace std::chrono_literals;
+
+                static std::chrono::steady_clock::time_point last_skeleton_update_time{};
+                const auto now = std::chrono::steady_clock::now();
+                if (now - last_skeleton_update_time >= 1s) {
+                    logger_->Trace("Got message DriverMessage::{} (logging rate-limited)", EnumNameDriverMessage(msg->message_type()));
+                    last_skeleton_update_time = now;
+                }
+            } else {
+                logger_->Trace("Got message DriverMessage::{}", EnumNameDriverMessage(msg->message_type()));
+            }
             message_callback_(msg);
         }
     }
