@@ -13,8 +13,9 @@ using namespace solarxr_protocol;
 
 namespace SlimeVRDriver {
 
-TrackerDevice::TrackerDevice(std::shared_ptr<Logger> logger, std::string serial, datatypes::BodyPart body_part)
+TrackerDevice::TrackerDevice(std::shared_ptr<Logger> logger, std::shared_ptr<Hooking> hooking, std::string serial, datatypes::BodyPart body_part)
     : logger_(logger)
+    , hooking_(hooking)
     , serial_(serial)
     , body_part_(body_part) { }
 
@@ -208,6 +209,9 @@ vr::EVRInitError TrackerDevice::Activate(uint32_t unObjectId) {
     device_index_ = unObjectId;
 
     logger_->Info("Activating tracker {}, unObjectId {}", serial_, unObjectId);
+    if (hooking_) {
+        hooking_->TrackerAdded(unObjectId);
+    }
 
     auto props = vr::VRProperties()->TrackedDeviceToPropertyContainer(device_index_);
 
