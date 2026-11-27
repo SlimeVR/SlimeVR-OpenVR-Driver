@@ -213,7 +213,7 @@ vr::EVRInitError TrackerDevice::Activate(uint32_t unObjectId) {
     vr::VRProperties()->SetStringProperty(props, vr::Prop_ManufacturerName_String, "SlimeVR");
     vr::VRProperties()->SetStringProperty(props, vr::Prop_ModelNumber_String, "SlimeVR Virtual Tracker");
 
-    vr::VRProperties()->SetStringProperty(props, vr::Prop_RenderModelName_String, "{htc}/rendermodels/vr_tracker_vive_1_0");
+    vr::VRProperties()->SetStringProperty(props, vr::Prop_RenderModelName_String, "{slimevr}/rendermodels/nighty_tracker");
 
     // Some device properties will be derived at runtime by SteamVR
     // using the profile, such as the device class and controller type
