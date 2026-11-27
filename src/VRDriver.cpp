@@ -345,7 +345,7 @@ void VRDriver::RunFrame() {
     auto* properties = vr::VRProperties();
 
     while (vr::VRServerDriverHost()->PollNextEvent(&event, sizeof(event))) {
-        logger_->Debug("Received VREvent {}", event.eventType);
+        logger_->Trace("Received VREvent {}", event.eventType);
         if (event.eventType == vr::VREvent_AnyDriverSettingsChanged) {
             logger_->Info("Got VREvent_AnyDriverSettingsChanged, updating log level");
             logger_->UpdateLogLevel();
