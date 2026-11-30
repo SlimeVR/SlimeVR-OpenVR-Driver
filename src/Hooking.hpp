@@ -32,7 +32,7 @@ private:
     std::atomic_uint64_t ignored_trackers_ = 0;
 
     struct Pose {
-        linalg::vec<float, 3> pos;
+        linalg::vec<double, 3> pos;
         linalg::vec<double, 4> rot;
     };
 
@@ -69,7 +69,7 @@ public:
     /**
      * @brief Update hand bone to raw pose offset.
      */
-    void UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, linalg::vec<float, 3> pos, linalg::vec<double, 4> rot);
+    void UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, linalg::vec<double, 3> pos, linalg::vec<double, 4> rot);
 
     /**
      * @brief Notify that one of our trackers were added, so hooks can ignore it.
