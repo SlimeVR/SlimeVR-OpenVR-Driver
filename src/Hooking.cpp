@@ -106,32 +106,16 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
 
         // Otherwise, if the pose is valid, check if it diverges from the hand bone by a lot.
         if (!do_pose_offset) {
-            //! @todo offset into standing, then check divergence
-            //! @todo only do stuff if offsets are initialised
-            linalg::vec<double, 4> new_rotation(newPose.qRotation.x, newPose.qRotation.y, newPose.qRotation.z, newPose.qRotation.w);
-            new_rotation = qmul(
-                new_rotation,
-                linalg::vec<double, 4>(newPose.qWorldFromDriverRotation.x, newPose.qWorldFromDriverRotation.y, newPose.qWorldFromDriverRotation.z, newPose.qWorldFromDriverRotation.w) //
-            );
-            linalg::vec<double, 3> new_position(
-                newPose.vecPosition[0] + newPose.vecWorldFromDriverTranslation[0],
-                newPose.vecPosition[1] + newPose.vecWorldFromDriverTranslation[1],
-                newPose.vecPosition[2] + newPose.vecWorldFromDriverTranslation[2]);
+            auto new_rotation = linalg::qmul<double>({ newPose.qRotation }, { newPose.qWorldFromDriverRotation });
+            auto new_position = linalg::vec<double, 3>(newPose.vecPosition) + linalg::vec<double, 3>(newPose.vecWorldFromDriverTranslation);
 
             if (universe) {
-                //! @todo get rid of all the conversions.. i hate this
-                vr::HmdQuaternion_t q{
-                    .w = new_rotation.w,
-                    .x = new_rotation.x,
-                    .y = new_rotation.y,
-                    .z = new_rotation.z,
-                };
-                vr::HmdVector3_t p{
-                    .v = { static_cast<float>(new_position.x), static_cast<float>(new_position.y), static_cast<float>(new_position.z) },
-                };
+                //! @todo Reduce amount of conversions?
+                vr::HmdQuaternion_t q = new_rotation;
+                vr::HmdVector3_t p = new_position;
                 universe->Apply(p, q);
-                new_position = { p.v[0], p.v[1], p.v[2] };
-                new_rotation = { q.x, q.y, q.z, q.w };
+                new_position = p;
+                new_rotation = q;
             }
 
             double diff = abs(length(new_position - hand_pos));
@@ -151,7 +135,7 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
                     .w = 1.0,
                 },
                 .vecPosition = { hand_pos.x, hand_pos.y, hand_pos.z },
-                .qRotation = { hand_rot.w, hand_rot.x, hand_rot.y, hand_rot.z },
+                .qRotation = hand_rot,
                 .result = vr::TrackingResult_Running_OK,
                 .poseIsValid = true,
                 .deviceIsConnected = true,
@@ -214,7 +198,7 @@ void Hooking::UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, so
     pose.pos = { pos.x(), pos.y(), pos.z() };
     pose.rot = { rot.x(), rot.y(), rot.z(), rot.w() };
 }
-void Hooking::UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, linalg::vec<float, 3> pos, linalg::vec<double, 4> rot) {
+void Hooking::UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, linalg::vec<double, 3> pos, linalg::vec<double, 4> rot) {
     using solarxr_protocol::datatypes::BodyPart;
     assert(body_part == BodyPart::LEFT_HAND || body_part == BodyPart::RIGHT_HAND);
 
