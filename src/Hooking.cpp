@@ -99,7 +99,7 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
 
         auto universe = SlimeVRDriver::GetDriver()->GetCurrentUniverse();
         auto hand_pos = pose.pos + offset->pos;
-        auto hand_rot = pose.rot * offset->rot;
+        auto hand_rot = qmul(pose.rot, offset->rot);
 
         // Unconditionally do it if the pose is not valid.
         bool do_pose_offset = !newPose.deviceIsConnected || !newPose.poseIsValid || newPose.result != vr::TrackingResult_Running_OK;
@@ -109,11 +109,10 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
             //! @todo offset into standing, then check divergence
             //! @todo only do stuff if offsets are initialised
             linalg::vec<double, 4> new_rotation(newPose.qRotation.x, newPose.qRotation.y, newPose.qRotation.z, newPose.qRotation.w);
-            new_rotation *= linalg::vec<double, 4>(
-                newPose.qWorldFromDriverRotation.x,
-                newPose.qWorldFromDriverRotation.y,
-                newPose.qWorldFromDriverRotation.z,
-                newPose.qWorldFromDriverRotation.w);
+            new_rotation = qmul(
+                new_rotation,
+                linalg::vec<double, 4>(newPose.qWorldFromDriverRotation.x, newPose.qWorldFromDriverRotation.y, newPose.qWorldFromDriverRotation.z, newPose.qWorldFromDriverRotation.w) //
+            );
             linalg::vec<double, 3> new_position(
                 newPose.vecPosition[0] + newPose.vecWorldFromDriverTranslation[0],
                 newPose.vecPosition[1] + newPose.vecWorldFromDriverTranslation[1],
