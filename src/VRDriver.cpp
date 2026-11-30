@@ -659,7 +659,7 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
                         auto rot_offset = qmul(lrot, qinv(lort));
 
                         hooking_->UpdateOffset(body_part, pos_offset, rot_offset);
-                        logger_->Info("Updated hand bone->raw offset for {}", EnumNameBodyPart(body_part));
+                        logger_->Info("Updated hand bone->raw offset for {}: pos={{{}, {}, {}}}, rot={{{}, {}, {}, {}}}", EnumNameBodyPart(body_part), pos_offset.x, pos_offset.y, pos_offset.z, rot_offset.w, rot_offset.x, rot_offset.y, rot_offset.z);
                     } else {
                         logger_->Info("Unable to update hand bone->raw offset: couldn't find device in feeder_devices_");
                         for (const auto& device : feeder_devices_) {
