@@ -655,7 +655,7 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
                         linalg::vec<double, 4> lort(orientation->x(), orientation->y(), orientation->z(), orientation->w());
 
                         auto pos_offset = lpos - ltpos;
-                        auto rot_offset = lrot * qinv(lort);
+                        auto rot_offset = qmul(lrot, qinv(lort));
 
                         hooking_->UpdateOffset(body_part, pos_offset, rot_offset);
                         logger_->Info("Updated hand bone->raw offset for {}", EnumNameBodyPart(body_part));
