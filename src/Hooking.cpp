@@ -21,6 +21,8 @@
 #include <unistd.h>
 #endif // !defined(_WIN32)
 
+constexpr double MAX_POSITION_DIVERGENCE_BEFORE_TAKEOVER_SQUARED = 0.15 * 0.15;
+
 namespace {
 
 #ifdef _WIN32
@@ -118,8 +120,8 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
                 new_rotation = q;
             }
 
-            double diff = abs(length(new_position - hand_pos));
-            do_pose_offset = diff > 0.02f;
+            double diff = abs(length2(new_position - hand_pos));
+            do_pose_offset = diff > MAX_POSITION_DIVERGENCE_BEFORE_TAKEOVER_SQUARED;
             if (do_pose_offset) {
                 instance_->logger_->Debug("[TrackedDevicePoseUpdated] Overriding tracking for {}: difference ({}) exceeds allowed range", unWhichDevice, diff);
             }
