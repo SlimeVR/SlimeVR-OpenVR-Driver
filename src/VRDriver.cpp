@@ -649,13 +649,13 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
                             current_universe_->second.Apply(pos, rot);
                         }
 
-                        linalg::vec<float, 3> lpos(pos.v[0], pos.v[1], pos.v[2]);
-                        linalg::vec<float, 3> ltpos(tail_position->x(), tail_position->y(), tail_position->z());
-                        linalg::vec<double, 4> lrot(rot.x, rot.y, rot.z, rot.w);
-                        linalg::vec<double, 4> lort(orientation->x(), orientation->y(), orientation->z(), orientation->w());
+                        linalg::vec<double, 3> l_pos(pos);
+                        linalg::vec<double, 3> l_tail_position(*tail_position);
+                        linalg::vec<double, 4> l_rotation(rot);
+                        linalg::vec<double, 4> l_orientation(*orientation);
 
-                        auto pos_offset = lpos - ltpos;
-                        auto rot_offset = qmul(lrot, qinv(lort));
+                        auto pos_offset = l_pos - l_tail_position;
+                        auto rot_offset = linalg::qmul(l_rotation, linalg::qinv(l_orientation));
 
                         hooking_->UpdateOffset(body_part, pos_offset, rot_offset);
                         logger_->Info("Updated hand bone->raw offset for {}: pos={{{}, {}, {}}}, rot={{{}, {}, {}, {}}}", EnumNameBodyPart(body_part), pos_offset.x, pos_offset.y, pos_offset.z, rot_offset.w, rot_offset.x, rot_offset.y, rot_offset.z);

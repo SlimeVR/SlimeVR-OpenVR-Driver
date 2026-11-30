@@ -3,8 +3,10 @@
 #pragma once
 
 #include <cmath>
+#include <linalg.h>
 #include <openvr_driver.h>
 #include <simdjson.h>
+#include <solarxr_protocol/generated/all_generated.h>
 
 // Calculates quaternion (qw,qx,qy,qz) representing the rotation.
 // From https://github.com/Omnifinity/OpenVR-Tracking-Example/blob/e409b6936a63e5cb430151abad1d349d803382fe/OpenVR%20Tracking%20Example/OpenVRTrackingExample.cpp#L538
@@ -42,4 +44,44 @@ public:
     static UniverseTranslation Parse(simdjson::ondemand::object& obj);
 
     void Apply(vr::HmdVector3_t& pos, vr::HmdQuaternion_t& q);
+};
+
+// implicit conversion between vr::HmdQuaternion_t and vec<double, 4>
+template <>
+struct linalg::converter<linalg::vec<double, 4>, vr::HmdQuaternion_t> {
+    linalg::vec<double, 4> operator()(const vr::HmdQuaternion_t& q) { return { q.x, q.y, q.z, q.w }; }
+};
+template <>
+struct linalg::converter<vr::HmdQuaternion_t, linalg::vec<double, 4>> {
+    vr::HmdQuaternion_t operator()(const linalg::vec<double, 4>& q) { return { q.w, q.x, q.y, q.z }; }
+};
+
+// implicit conversion between vr::HmdVector3_t and vec<double, 3>
+template <>
+struct linalg::converter<linalg::vec<double, 3>, vr::HmdVector3_t> {
+    linalg::vec<double, 3> operator()(const vr::HmdVector3_t& p) { return { p.v[0], p.v[1], p.v[2] }; }
+};
+template <>
+struct linalg::converter<vr::HmdVector3_t, linalg::vec<double, 3>> {
+    vr::HmdVector3_t operator()(const linalg::vec<double, 3>& p) { return { static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z) }; }
+};
+
+// implicit conversion between solarxr_protocol::datatypes::math::Quat and vec<double, 4>
+template <>
+struct linalg::converter<linalg::vec<double, 4>, solarxr_protocol::datatypes::math::Quat> {
+    linalg::vec<double, 4> operator()(const solarxr_protocol::datatypes::math::Quat& q) { return { q.x(), q.y(), q.z(), q.w() }; }
+};
+template <>
+struct linalg::converter<solarxr_protocol::datatypes::math::Quat, linalg::vec<double, 4>> {
+    solarxr_protocol::datatypes::math::Quat operator()(const linalg::vec<double, 4>& q) { return { static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z), static_cast<float>(q.w) }; }
+};
+
+// implicit conversion between solarxr_protocol::datatypes::math::Vec3f and vec<float, 3>
+template <>
+struct linalg::converter<linalg::vec<double, 3>, solarxr_protocol::datatypes::math::Vec3f> {
+    linalg::vec<double, 3> operator()(const solarxr_protocol::datatypes::math::Vec3f& v) { return { v.x(), v.y(), v.z() }; }
+};
+template <>
+struct linalg::converter<solarxr_protocol::datatypes::math::Vec3f, linalg::vec<double, 3>> {
+    solarxr_protocol::datatypes::math::Vec3f operator()(const linalg::vec<double, 3>& p) { return { static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z) }; }
 };
