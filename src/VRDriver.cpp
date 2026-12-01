@@ -88,6 +88,13 @@ void VRDriver::Cleanup() {
     bridge_->Stop();
     logger_->Info("Bridge is stopped");
 
+    {
+        std::lock_guard lock(devices_mutex_);
+        devices_by_role_.clear();
+        devices_.clear();
+    }
+    hooking_.reset();
+
     VR_CLEANUP_SERVER_DRIVER_CONTEXT();
 }
 
@@ -411,16 +418,6 @@ void VRDriver::RunFrame() {
     }
 }
 
-void VRDriver::FireDriverSettingsRequest() {
-    flatbuffers::FlatBufferBuilder fbb(256);
-    auto driver_settings_req = rpc::CreateDriverSettingsRequest(fbb);
-    auto msg_header = rpc::CreateRpcMessageHeader(fbb, flatbuffers::nullopt, flatbuffers::nullopt, rpc::RpcMessage::DriverSettingsRequest, driver_settings_req.Union());
-    auto msgs = fbb.CreateVector({ msg_header });
-    auto bundle = CreateMessageBundle(fbb, 0, msgs, 0);
-    fbb.Finish(bundle);
-    bridge_->SendMessage(fbb);
-}
-
 void VRDriver::OnBridgeMessage(const data_feed::DataFeedMessageHeader*) {
     // Ignored
 }
@@ -489,6 +486,11 @@ void VRDriver::OnBridgeMessage(const rpc::RpcMessageHeader* msg) {
         break;
     }
     case RpcMessage::ResetStatusResponse: {
+        if (!hooking_) {
+            // We don't care about the message if hooking could not be initialised.
+            break;
+        }
+
         auto resp = msg->message_as<rpc::ResetStatusResponse>();
         if (resp->reset_type() != rpc::ResetType::FULL)
             break;
@@ -498,12 +500,12 @@ void VRDriver::OnBridgeMessage(const rpc::RpcMessageHeader* msg) {
         case rpc::ResetLifecycle::RUNNING:
             // Reset just started, or is counting down
             // Disable tracking fallback so when the reset is done we can re-calculate the offset.
-            hooking_->SetControllerTrackingFallbackEnabled(false);
             logger_->Info("Full reset pending, disabling controller tracking fallback temporarily");
+            hooking_->TempDisableControllerTrackingFallback(true);
             break;
         case rpc::ResetLifecycle::CANCELED:
         case rpc::ResetLifecycle::FAILED: {
-            FireDriverSettingsRequest();
+            hooking_->TempDisableControllerTrackingFallback(false);
             break;
         }
         case rpc::ResetLifecycle::DONE: {
@@ -658,12 +660,8 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
                         auto rot_offset = linalg::qmul(l_rotation, linalg::qinv(l_orientation));
 
                         hooking_->UpdateOffset(body_part, pos_offset, rot_offset);
-                        logger_->Info("Updated hand bone->raw offset for {}: pos={{{}, {}, {}}}, rot={{{}, {}, {}, {}}}", EnumNameBodyPart(body_part), pos_offset.x, pos_offset.y, pos_offset.z, rot_offset.w, rot_offset.x, rot_offset.y, rot_offset.z);
                     } else {
-                        logger_->Info("Unable to update hand bone->raw offset: couldn't find device in feeder_devices_");
-                        for (const auto& device : feeder_devices_) {
-                            logger_->Info("\t{}", EnumNameBodyPart(device.role));
-                        }
+                        logger_->Warn("Unable to update hand bone->raw offset, couldn't find device in feeder_devices_");
                     }
 
                     calculate_raw_pose_offset_next_skeleton_frame_[idx] = false;
@@ -701,7 +699,7 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
         }
 
         if (calculated_raw_pose_offset) {
-            FireDriverSettingsRequest();
+            hooking_->TempDisableControllerTrackingFallback(false);
         }
 
         break;
