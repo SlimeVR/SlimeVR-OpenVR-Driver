@@ -52,8 +52,11 @@ vr::EVRInitError VRDriver::Init(vr::IVRDriverContext* pDriverContext) {
         nullptr,
         [this] {
             body_part_mask_ = 0;
-            for (auto device : devices_) {
-                device->UpdateStatus(TrackerStatus::DISCONNECTED);
+            {
+                std::lock_guard lock(devices_mutex_);
+                for (auto device : devices_) {
+                    device->UpdateStatus(TrackerStatus::DISCONNECTED);
+                }
             }
             driver_connection_active_.clear();
         });
@@ -393,7 +396,7 @@ void VRDriver::RunFrame() {
     // Update devices
     {
         std::lock_guard<std::mutex> lock(devices_mutex_);
-        for (auto& device : devices_) {
+        for (auto device : devices_) {
             device->Update();
         }
     }
@@ -413,6 +416,8 @@ void VRDriver::OnBridgeMessage(const rpc::RpcMessageHeader* msg) {
         auto routes = resp->routes();
         if (!routes) {
             logger_->Info("Got BoneRoutingSettingsResponse without routes");
+
+            std::lock_guard lock(devices_mutex_);
             for (auto device : devices_) {
                 device->UpdateStatus(TrackerStatus::DISCONNECTED);
             }
@@ -421,7 +426,7 @@ void VRDriver::OnBridgeMessage(const rpc::RpcMessageHeader* msg) {
 
         for (auto route : *routes) {
             datatypes::BodyPart body_part = route->bone();
-            std::shared_ptr<IVRDevice> device = devices_by_role_.contains(body_part) ? devices_by_role_.at(body_part) : nullptr;
+            auto device = GetDevice(body_part);
 
             auto outputs = route->outputs();
             if (!outputs) {
@@ -508,10 +513,8 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
             driver_connection_active_.test_and_set();
             driver_connection_active_.notify_all();
         } else {
-            for (auto& [_, device] : devices_by_role_) {
-                if (!device)
-                    continue; // ??
-
+            std::lock_guard lock(devices_mutex_);
+            for (auto device : devices_) {
                 device->UpdateStatus(TrackerStatus::DISCONNECTED);
             }
             driver_connection_active_.clear();
@@ -542,8 +545,6 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
         break;
     }
     case DriverMessage::SkeletonUpdate: {
-        std::lock_guard lock(devices_mutex_);
-
         auto update = msg->message_as<driver_protocol::SkeletonUpdate>();
         auto bones = update->bones();
         for (auto bone : *bones) {
@@ -555,7 +556,8 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
             if (!tracker_enabled)
                 continue;
 
-            std::shared_ptr<IVRDevice> device = devices_by_role_.contains(body_part) ? devices_by_role_.at(body_part) : nullptr;
+            auto device = GetDevice(body_part);
+
             if (!device) {
                 device = std::make_shared<TrackerDevice>(logger_, GetSerial(body_part), body_part);
                 if (!AddDevice(device)) {
@@ -585,7 +587,8 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
         uint8_t battery_level = update->battery_level();
         bool charging = update->charging();
 
-        std::shared_ptr<IVRDevice> device = devices_by_role_.contains(body_part) ? devices_by_role_.at(body_part) : nullptr;
+        auto device = GetDevice(body_part);
+
         if (!device) {
             logger_->Debug("Got BoneBatteryUpdate(bone=BodyPart::{} battery_level={} charging={}) with no device", EnumNameBodyPart(body_part), battery_level, charging);
             queued_bone_battery_.try_emplace(body_part, battery_level, charging);
@@ -652,6 +655,8 @@ bool VRDriver::AddDevice(std::shared_ptr<IVRDevice> device) {
     default:
         return false;
     }
+
+    std::lock_guard lock(devices_mutex_);
 
     auto body_part = device->GetBodyPart();
     if (devices_by_role_.contains(body_part)) {

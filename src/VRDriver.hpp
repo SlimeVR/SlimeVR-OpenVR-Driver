@@ -95,10 +95,17 @@ private:
 
     std::shared_ptr<BridgeClient> bridge_ = nullptr;
     std::shared_ptr<Logger> logger_ = std::make_shared<Logger>("slimevr-openvr-driver.log");
+
     std::mutex devices_mutex_;
     std::vector<std::shared_ptr<IVRDevice>> devices_;
-    std::vector<vr::VREvent_t> openvr_events_;
     std::unordered_map<solarxr_protocol::datatypes::BodyPart, std::shared_ptr<IVRDevice>> devices_by_role_;
+    std::shared_ptr<IVRDevice> GetDevice(solarxr_protocol::datatypes::BodyPart body_part) {
+        std::lock_guard lock(devices_mutex_);
+        return devices_by_role_.contains(body_part) ? devices_by_role_.at(body_part) : nullptr;
+    }
+
+    std::vector<vr::VREvent_t> openvr_events_;
+
     std::chrono::milliseconds frame_timing_ = std::chrono::milliseconds(16);
     std::chrono::steady_clock::time_point last_frame_time_ = std::chrono::steady_clock::now();
     std::string settings_key_ = "driver_slimevr";
