@@ -164,11 +164,21 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
 END:
 #if 0
     instance_->logger_->Trace("IVRServerDriverHost::TrackedDevicePoseUpdated({:p}, {}, {{\n"
+                              "\t.qWorldFromDriverRotation = {{{}, {}, {}, {}}},\n"
+                              "\t.vecWorldFromDriverTranslation = {{{}, {}, {}}},\n"
+                              "\t.qDriverFromHeadRotation = {{{}, {}, {}, {}}},\n"
+                              "\t.vecDriverFromHeadTranslation = {{{}, {}, {}}},\n"
                               "\t.result = {},\n"
                               "\t.poseIsValid = {},\n"
                               "}}, {})",
-                              static_cast<void*>(_this),
-                              unWhichDevice, std::to_underlying(newPose.result), newPose.poseIsValid, unPoseStructSize);
+                              static_cast<void*>(_this), unWhichDevice,
+                              newPose.qWorldFromDriverRotation.w, newPose.qWorldFromDriverRotation.x, newPose.qWorldFromDriverRotation.y, newPose.qWorldFromDriverRotation.z,
+                              newPose.vecWorldFromDriverTranslation[0], newPose.vecWorldFromDriverTranslation[1], newPose.vecWorldFromDriverTranslation[2],
+                              newPose.qDriverFromHeadRotation.w, newPose.qDriverFromHeadRotation.x, newPose.qDriverFromHeadRotation.y, newPose.qDriverFromHeadRotation.z,
+                              newPose.vecDriverFromHeadTranslation[0], newPose.vecDriverFromHeadTranslation[1], newPose.vecDriverFromHeadTranslation[2],
+                              std::to_underlying(newPose.result),
+                              newPose.poseIsValid,
+                              unPoseStructSize);
 #endif
     return CALL_ORIGINAL(IVRServerDriverHost_TrackedDevicePoseUpdated, _this, unWhichDevice, newPose, unPoseStructSize);
 }
