@@ -88,8 +88,13 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
 
     /**
      * @todo Proper check if these are the active controllers, this is bad :sob:
-     * @todo Maybe check props? May be costly though, perhaps we should handle
-             updating the pose elsewhere instead of in the hook
+     *       Maybe check props? Could be costly
+     * @todo Do tracking override async from this function. We should maintain
+             some state inside Hooking to indicate which device(s) we should
+             override tracking of, and the interface pointer to use (I believe
+             a reference to the driver context, with the driver handle, is
+             stored inside the interface, to prevent other drivers from tampering
+             with poses)
      */
     if (unWhichDevice == 1 || unWhichDevice == 2) {
         std::lock_guard lock(Hooking::instance_->mutex_);
@@ -108,6 +113,11 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
 
         // Otherwise, if the pose is valid, check if it diverges from the hand bone by a lot.
         if (!do_pose_offset) {
+            /**
+             * @todo Is this how we apply the transforms? Should we be applying these transforms
+             * before applying the universe transform below, should we only apply the universe
+             * transformation or none at all? I'm not sure how to properly bring this pose into standing space.
+             */
             auto new_rotation = linalg::qmul<double>({ newPose.qRotation }, { newPose.qWorldFromDriverRotation });
             auto new_position = linalg::vec<double, 3>(newPose.vecPosition) + linalg::vec<double, 3>(newPose.vecWorldFromDriverTranslation);
 
