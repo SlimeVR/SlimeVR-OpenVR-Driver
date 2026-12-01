@@ -100,8 +100,8 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
             goto END;
 
         auto universe = SlimeVRDriver::GetDriver()->GetCurrentUniverse();
-        auto hand_pos = pose.pos + offset->pos;
-        auto hand_rot = qmul(pose.rot, offset->rot);
+        auto hand_rot = linalg::normalize(linalg::qmul(pose.rot, offset->rot));
+        auto hand_pos = pose.pos + linalg::qrot(hand_rot, offset->pos);
 
         // Unconditionally do it if the pose is not valid.
         bool do_pose_offset = !newPose.deviceIsConnected || !newPose.poseIsValid || newPose.result != vr::TrackingResult_Running_OK;
