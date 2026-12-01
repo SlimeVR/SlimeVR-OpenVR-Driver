@@ -76,9 +76,6 @@ private:
     // Flags to tell hooking to re-calculate hand bone to raw pose offset
     //! @todo Make this less ugly
     bool calculate_raw_pose_offset_next_skeleton_frame_[2]{};
-    // Helper to queue up re-enabling of controller tracking fallback, since we do it when DriverSettingsResponse is received
-    //! @todo Maybe revisit this later to see if there's a better mechanism..
-    void FireDriverSettingsRequest();
 
     uint64_t body_part_mask_ = 0;
     void OnBridgeMessage(const solarxr_protocol::data_feed::DataFeedMessageHeader* msg);

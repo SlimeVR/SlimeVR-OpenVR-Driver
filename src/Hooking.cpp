@@ -4,7 +4,8 @@
 #include "Hooking.hpp"
 #include "DriverFactory.hpp"
 #include "Logger.hpp"
-#include "solarxr_protocol/generated/all_generated.h"
+#include "PreciseSleeper.hpp"
+#include "Threading.hpp"
 
 #include <functional>
 #include <system_error>
@@ -22,7 +23,10 @@
 #endif // !defined(_WIN32)
 
 constexpr double MAX_POSITION_DIVERGENCE_BEFORE_TAKEOVER_SQUARED = 0.15 * 0.15;
+constexpr auto TAKEOVER_INTERPOLATION_PERIOD = std::chrono::milliseconds(250);
+constexpr auto WORKER_THREAD_INTERVAL = std::chrono::milliseconds(2);
 
+// Utilities internal to this TU.
 namespace {
 
 #ifdef _WIN32
@@ -80,6 +84,7 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
     if (unWhichDevice == vr::k_unTrackedDeviceIndex_Hmd
         || unPoseStructSize < sizeof(vr::DriverPose_t)
         || !Hooking::instance_->controller_tracking_fallback_enabled_
+        || Hooking::instance_->temp_disable_controller_tracking_fallback_
         || Hooking::instance_->ignored_trackers_ & (static_cast<uint64_t>(1) << unWhichDevice) //
     ) {
         // short-circuit
@@ -88,87 +93,76 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
 
     /**
      * @todo Proper check if these are the active controllers, this is bad :sob:
-     *       Maybe check props? Could be costly
-     * @todo Do tracking override async from this function. We should maintain
-             some state inside Hooking to indicate which device(s) we should
-             override tracking of, and the interface pointer to use (I believe
-             a reference to the driver context, with the driver handle, is
-             stored inside the interface, to prevent other drivers from tampering
-             with poses)
+     *       Maybe check props? Could be costly.
      */
     if (unWhichDevice == 1 || unWhichDevice == 2) {
+        //! @todo Mutex lock on every call may not be good for performance...
         std::lock_guard lock(Hooking::instance_->mutex_);
 
-        Pose& pose = unWhichDevice == 1 ? Hooking::instance_->left_pose_ : Hooking::instance_->right_pose_;
-        std::optional<Pose>& offset = unWhichDevice == 1 ? Hooking::instance_->left_offset_ : Hooking::instance_->right_offset_;
-        if (!offset)
+        HandState& state = unWhichDevice == 1 ? Hooking::instance_->left_state_ : Hooking::instance_->right_state_;
+        if (!state.offset_)
             goto END;
 
         auto universe = SlimeVRDriver::GetDriver()->GetCurrentUniverse();
-        auto hand_rot = linalg::normalize(linalg::qmul(pose.rot, offset->rot));
-        auto hand_pos = pose.pos + linalg::qrot(hand_rot, offset->pos);
+        auto hand_pose = state.GetRawFromBone();
+        bool pose_valid = newPose.deviceIsConnected && newPose.poseIsValid && newPose.result == vr::TrackingResult_Running_OK;
+
+        /**
+         * @todo Is this how we apply the transforms? Should we be applying these transforms
+         * before applying the universe transform below, should we only apply the universe
+         * transformation or none at all? I'm not sure how to properly bring this pose into standing space.
+         */
+        auto new_rotation = pose_valid ? linalg::qmul<double>({ newPose.qRotation }, { newPose.qWorldFromDriverRotation }) : linalg::vec<double, 4>{ 0.0, 0.0, 0.0, 1.0 };
+        auto new_position = pose_valid ? linalg::vec<double, 3>(newPose.vecPosition) + linalg::vec<double, 3>(newPose.vecWorldFromDriverTranslation) : linalg::vec<double, 3>{};
+        if (pose_valid && universe) {
+            //! @todo Reduce amount of conversions?
+            vr::HmdQuaternion_t q = new_rotation;
+            vr::HmdVector3_t p = new_position;
+            universe->Apply(p, q);
+            new_position = p;
+            new_rotation = q;
+        }
 
         // Unconditionally do it if the pose is not valid.
-        bool do_pose_offset = !newPose.deviceIsConnected || !newPose.poseIsValid || newPose.result != vr::TrackingResult_Running_OK;
+        bool should_takeover = !pose_valid;
+        double diff = -1.0;
 
         // Otherwise, if the pose is valid, check if it diverges from the hand bone by a lot.
-        if (!do_pose_offset) {
-            /**
-             * @todo Is this how we apply the transforms? Should we be applying these transforms
-             * before applying the universe transform below, should we only apply the universe
-             * transformation or none at all? I'm not sure how to properly bring this pose into standing space.
-             */
-            auto new_rotation = linalg::qmul<double>({ newPose.qRotation }, { newPose.qWorldFromDriverRotation });
-            auto new_position = linalg::vec<double, 3>(newPose.vecPosition) + linalg::vec<double, 3>(newPose.vecWorldFromDriverTranslation);
+        if (!should_takeover) {
+            diff = abs(length2(new_position - hand_pose.pos));
+            should_takeover = diff > MAX_POSITION_DIVERGENCE_BEFORE_TAKEOVER_SQUARED;
+        }
 
-            if (universe) {
-                //! @todo Reduce amount of conversions?
-                vr::HmdQuaternion_t q = new_rotation;
-                vr::HmdVector3_t p = new_position;
-                universe->Apply(p, q);
-                new_position = p;
-                new_rotation = q;
-            }
-
-            double diff = abs(length2(new_position - hand_pos));
-            do_pose_offset = diff > MAX_POSITION_DIVERGENCE_BEFORE_TAKEOVER_SQUARED;
-            if (do_pose_offset) {
-                instance_->logger_->Debug("[TrackedDevicePoseUpdated] Overriding tracking for {}: difference ({}) exceeds allowed range", unWhichDevice, diff);
+        bool already_performing_takeover = state.iface_ != nullptr;
+        if (should_takeover != already_performing_takeover) {
+            // The device has either regained good enough tracking, or just lost tracking / diverged enough.
+            if (should_takeover) {
+                if (diff == -1.0) {
+                    instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {} (lost tracking)", unWhichDevice);
+                } else {
+                    instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {} (pose difference exceeded allowed range {} > {})", unWhichDevice, diff, MAX_POSITION_DIVERGENCE_BEFORE_TAKEOVER_SQUARED);
+                }
+                state.iface_ = _this;
+                state.device_index_ = unWhichDevice;
+                state.lost_since_ = std::chrono::steady_clock::now();
+                if (pose_valid) {
+                    state.last_device_pose_ = { new_position, new_rotation };
+                } else {
+                    state.last_device_pose_ = std::nullopt;
+                }
+            } else {
+                instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] No longer overriding tracking for {}", unWhichDevice);
+                state.ClearWorkingData();
             }
         }
 
-        if (do_pose_offset) {
-            // Override the pose.
-            vr::DriverPose_t override_pose{
-                .qWorldFromDriverRotation = {
-                    .w = 1.0,
-                },
-                .qDriverFromHeadRotation = {
-                    .w = 1.0,
-                },
-                .vecPosition = { hand_pos.x, hand_pos.y, hand_pos.z },
-                .qRotation = hand_rot,
-                .result = vr::TrackingResult_Running_OK,
-                .poseIsValid = true,
-                .deviceIsConnected = true,
-            };
-            if (universe) {
-                override_pose.vecWorldFromDriverTranslation[0] = -universe->translation.v[0];
-                override_pose.vecWorldFromDriverTranslation[1] = -universe->translation.v[1];
-                override_pose.vecWorldFromDriverTranslation[2] = -universe->translation.v[2];
-
-                override_pose.qWorldFromDriverRotation.w = cos(universe->yaw / 2);
-                override_pose.qWorldFromDriverRotation.x = 0.0;
-                override_pose.qWorldFromDriverRotation.y = sin(universe->yaw / 2);
-                override_pose.qWorldFromDriverRotation.z = 0.0;
-            }
-
-            return CALL_ORIGINAL(IVRServerDriverHost_TrackedDevicePoseUpdated, _this, unWhichDevice, override_pose, sizeof(override_pose));
+        if (should_takeover) {
+            return;
         }
     }
 
 END:
-#ifndef NDEBUG
+#if 0
     instance_->logger_->Trace("IVRServerDriverHost::TrackedDevicePoseUpdated({:p}, {}, {{\n"
                               "\t.result = {},\n"
                               "\t.poseIsValid = {},\n"
@@ -177,6 +171,81 @@ END:
                               unWhichDevice, std::to_underlying(newPose.result), newPose.poseIsValid, unPoseStructSize);
 #endif
     return CALL_ORIGINAL(IVRServerDriverHost_TrackedDevicePoseUpdated, _this, unWhichDevice, newPose, unPoseStructSize);
+}
+
+void Hooking::RunWorker(std::stop_token stop) {
+    Threading::SetThisThreadName("Hooking worker");
+
+    PreciseSleeper sleeper;
+
+    while (!stop.stop_requested()) {
+        temp_disable_controller_tracking_fallback_.wait(true);
+
+        const auto begin = std::chrono::steady_clock::now();
+
+        // Scoped so we drop the mutex before sleep.
+        {
+            std::lock_guard lock(mutex_);
+            for (const auto& state : { left_state_, right_state_ }) {
+                if (state.iface_ && state.offset_) {
+                    auto pose = state.GetRawFromBone();
+
+                    /**
+                     * @todo Re-enable when it's working better, right now the rotation interpolation
+                     *       starts flipped 180deg, and the position interpolation starts at the tail
+                     *       of the controller, somehow?
+                     */
+#if 0
+                    if (state.last_device_pose_) {
+                        auto now = std::chrono::steady_clock::now();
+                        auto time_since_loss = std::chrono::duration_cast<std::chrono::milliseconds>(now - state.lost_since_);
+                        if (time_since_loss < TAKEOVER_INTERPOLATION_PERIOD) {
+                            const double t = static_cast<double>(time_since_loss.count()) / static_cast<double>(TAKEOVER_INTERPOLATION_PERIOD.count());
+                            logger_->Trace("[Hooking::RunWorker] Interpolating from sample {} ago (t={}) for {}", time_since_loss, t, state.device_index_);
+                            pose.pos = linalg::lerp(state.last_device_pose_->pos, pose.pos, t);
+                            pose.rot = linalg::qslerp(state.last_device_pose_->rot, pose.rot, t);
+                        }
+                    }
+#endif
+
+                    vr::DriverPose_t override_pose{
+                        .qWorldFromDriverRotation = {
+                            .w = 1.0,
+                        },
+                        .qDriverFromHeadRotation = {
+                            .w = 1.0,
+                        },
+                        .vecPosition = { pose.pos.x, pose.pos.y, pose.pos.z },
+                        .qRotation = pose.rot,
+                        .result = vr::TrackingResult_Running_OK,
+                        .poseIsValid = true,
+                        .deviceIsConnected = true,
+                    };
+                    if (auto universe = SlimeVRDriver::GetDriver()->GetCurrentUniverse()) {
+                        override_pose.vecWorldFromDriverTranslation[0] = -universe->translation.v[0];
+                        override_pose.vecWorldFromDriverTranslation[1] = -universe->translation.v[1];
+                        override_pose.vecWorldFromDriverTranslation[2] = -universe->translation.v[2];
+
+                        override_pose.qWorldFromDriverRotation.w = cos(universe->yaw / 2);
+                        override_pose.qWorldFromDriverRotation.x = 0.0;
+                        override_pose.qWorldFromDriverRotation.y = sin(universe->yaw / 2);
+                        override_pose.qWorldFromDriverRotation.z = 0.0;
+                    }
+
+                    // logger_->Trace("[Hooking::RunWorker] Submitting override pose for device {}", state.device_index_);
+                    og_IVRServerDriverHost_TrackedDevicePoseUpdated_(state.iface_, state.device_index_, override_pose, sizeof(override_pose));
+                }
+            }
+        }
+
+        const auto end = std::chrono::steady_clock::now();
+        const auto elapsed = end - begin;
+        if (elapsed < WORKER_THREAD_INTERVAL) {
+            sleeper.SleepFor(WORKER_THREAD_INTERVAL - elapsed);
+        } else {
+            logger_->Warn("[Hooking::RunWorker] Uh oh, tick took more than {}!", WORKER_THREAD_INTERVAL);
+        }
+    }
 }
 
 // This makes an assumption that the vtable will always be at the start of the object,
@@ -190,7 +259,7 @@ Hooking::Hooking(std::shared_ptr<Logger> logger, vr::IVRDriverContext* context)
     assert(!instance_);
 
     vr::IVRServerDriverHost* driver_host = vr::VRServerDriverHost();
-    void** driver_host_vtable = *reinterpret_cast<void***>(driver_host);
+    driver_host_vtable = *reinterpret_cast<void***>(driver_host);
 
     UnprotectVtable(driver_host_vtable,
                     [&] { HOOK_AND_STORE_OG(IVRServerDriverHost_TrackedDevicePoseUpdated, driver_host_vtable); });
@@ -198,7 +267,16 @@ Hooking::Hooking(std::shared_ptr<Logger> logger, vr::IVRDriverContext* context)
     instance_ = this;
 }
 Hooking::~Hooking() {
+    logger_->Info("[Hooking] Shutting down");
+    worker_ = std::jthread();
     instance_ = nullptr;
+
+    //! @todo Do this more dynamically
+    logger_->Info("[Hooking] Disabling hooks");
+    UnprotectVtable(driver_host_vtable, [&] {
+        driver_host_vtable[IVRServerDriverHost_TrackedDevicePoseUpdated_VtableIdx] = reinterpret_cast<void*>(og_IVRServerDriverHost_TrackedDevicePoseUpdated_);
+    });
+    logger_->Info("[Hooking] Shutdown done");
 }
 
 void Hooking::UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, solarxr_protocol::datatypes::math::Vec3f pos, solarxr_protocol::datatypes::math::Quat rot) {
@@ -206,18 +284,18 @@ void Hooking::UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, so
     assert(body_part == BodyPart::LEFT_HAND || body_part == BodyPart::RIGHT_HAND);
 
     std::lock_guard lock(mutex_);
-    decltype(left_pose_)& pose = body_part == BodyPart::LEFT_HAND ? left_pose_ : right_pose_;
-    pose.pos = { pos.x(), pos.y(), pos.z() };
-    pose.rot = { rot.x(), rot.y(), rot.z(), rot.w() };
+    HandState& state = body_part == BodyPart::LEFT_HAND ? left_state_ : right_state_;
+    state.bone_pose_.pos = { pos.x(), pos.y(), pos.z() };
+    state.bone_pose_.rot = { rot.x(), rot.y(), rot.z(), rot.w() };
 }
 void Hooking::UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, linalg::vec<double, 3> pos, linalg::vec<double, 4> rot) {
     using solarxr_protocol::datatypes::BodyPart;
     assert(body_part == BodyPart::LEFT_HAND || body_part == BodyPart::RIGHT_HAND);
 
     std::lock_guard lock(mutex_);
-    std::optional<Pose>& offset = body_part == BodyPart::LEFT_HAND ? left_offset_ : right_offset_;
-    offset.emplace(pos, rot);
-    logger_->Info("Got hand bone->raw offset for {}", solarxr_protocol::datatypes::EnumNameBodyPart(body_part));
+    HandState& state = body_part == BodyPart::LEFT_HAND ? left_state_ : right_state_;
+    state.offset_.emplace(pos, rot);
+    logger_->Info("[Hooking] Got hand bone->raw offset for {}: pos={{{}, {}, {}}}, rot={{{}, {}, {}, {}}}", EnumNameBodyPart(body_part), pos.x, pos.y, pos.z, rot.w, rot.x, rot.y, rot.z);
 }
 
 void Hooking::TrackerAdded(uint32_t tracker_id) {
