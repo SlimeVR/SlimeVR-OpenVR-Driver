@@ -8,11 +8,15 @@
 
 #include "VRDriver.hpp"
 
-#ifdef WIN32
-extern "C" __declspec(dllexport) void* HmdDriverFactory(const char* interface_name, int* return_code);
+#if defined(_WIN32)
+#define SVR_C_EXPORT extern "C" __declspec(dllexport)
+#elif defined(__GNUC__) || defined(COMPILER_GCC) || defined(__APPLE__)
+#define SVR_C_EXPORT extern "C" __attribute__((visibility("default")))
 #else
-extern "C" void* HmdDriverFactory(const char* interface_name, int* return_code);
+#define SVR_C_EXPORT extern "C"
 #endif
+
+SVR_C_EXPORT void* HmdDriverFactory(const char* interface_name, int* return_code);
 
 namespace SlimeVRDriver {
 std::shared_ptr<SlimeVRDriver::VRDriver> GetDriver();
