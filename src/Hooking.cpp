@@ -295,8 +295,7 @@ void Hooking::UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, so
 
     std::lock_guard lock(mutex_);
     HandState& state = body_part == BodyPart::LEFT_HAND ? left_state_ : right_state_;
-    state.bone_pose_.pos = { pos.x(), pos.y(), pos.z() };
-    state.bone_pose_.rot = { rot.x(), rot.y(), rot.z(), rot.w() };
+    state.bone_pose_ = { pos, rot };
 }
 void Hooking::UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, linalg::vec<double, 3> pos, linalg::vec<double, 4> rot) {
     using solarxr_protocol::datatypes::BodyPart;
