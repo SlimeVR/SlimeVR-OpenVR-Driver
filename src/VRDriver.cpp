@@ -654,7 +654,7 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
                         linalg::vec<double, 4> l_rotation(rot);
                         linalg::vec<double, 4> l_orientation(*orientation);
 
-                        auto pos_offset = l_pos - l_tail_position;
+                        auto pos_offset = linalg::qrot(linalg::qinv(l_rotation), l_pos - l_tail_position);
                         auto rot_offset = linalg::qmul(l_rotation, linalg::qinv(l_orientation));
 
                         hooking_->UpdateOffset(body_part, pos_offset, rot_offset);
