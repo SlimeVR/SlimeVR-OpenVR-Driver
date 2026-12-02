@@ -59,14 +59,19 @@ vr::EVRInitError VRDriver::Init(vr::IVRDriverContext* context) {
         [this](BridgeTransport::MessageHeader&& v) { OnBridgeMessage(std::move(v)); },
         nullptr,
         [this] {
+            driver_connection_active_.clear();
             body_part_mask_ = 0;
+
+            if (hooking_) {
+                hooking_->ClearControllerTrackingFallbackData();
+            }
+
             {
                 std::lock_guard lock(devices_mutex_);
                 for (auto device : devices_) {
                     device->UpdateStatus(TrackerStatus::DISCONNECTED);
                 }
             }
-            driver_connection_active_.clear();
         });
     bridge_->Start();
 

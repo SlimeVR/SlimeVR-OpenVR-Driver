@@ -381,6 +381,14 @@ void Hooking::UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, lina
     state.offset_.emplace(pos, rot);
     logger_->Info("[Hooking] Got hand bone->raw offset for {}: pos={{{}, {}, {}}}, rot={{{}, {}, {}, {}}}", EnumNameBodyPart(body_part), pos.x, pos.y, pos.z, rot.w, rot.x, rot.y, rot.z);
 }
+void Hooking::ClearControllerTrackingFallbackData() {
+    std::lock_guard lock(mutex_);
+    for (HandState* state : { &left_state_, &right_state_ }) {
+        state->offset_.reset();
+        state->ClearWorkingData();
+    }
+    logger_->Info("[Hooking] Cleared hand bone->raw offsets and working data");
+}
 
 void Hooking::TrackerAdded(uint32_t tracker_id) {
     ignored_trackers_ |= static_cast<uint64_t>(1) << tracker_id;
