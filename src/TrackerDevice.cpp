@@ -5,9 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include <solarxr_protocol/generated/all_generated.h>
-#include <string>
 
 using namespace solarxr_protocol;
 
@@ -216,8 +216,13 @@ vr::EVRInitError TrackerDevice::Activate(uint32_t unObjectId) {
 
     // Tracker model loaded from settings
     char tracker_model[1024];
-    vr::VRSettings()->GetString("driver_slimevr", "trackerModel", tracker_model, sizeof(tracker_model));
-    vr::VRProperties()->SetStringProperty(props, vr::Prop_RenderModelName_String, tracker_model);
+    vr::EVRSettingsError err;
+    vr::VRSettings()->GetString("driver_slimevr", "trackerModel", tracker_model, sizeof(tracker_model), &err);
+    if (err == vr::VRSettingsError_None) {
+        vr::VRProperties()->SetStringProperty(props, vr::Prop_RenderModelName_String, tracker_model);
+    } else {
+        vr::VRProperties()->SetStringProperty(props, vr::Prop_RenderModelName_String, "{slimevr}/rendermodels/nighty_tracker");
+    }
 
     // Some device properties will be derived at runtime by SteamVR
     // using the profile, such as the device class and controller type
