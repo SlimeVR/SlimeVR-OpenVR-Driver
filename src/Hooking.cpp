@@ -214,20 +214,25 @@ void Hooking::RunWorker(std::stop_token stop) {
                     int32_t device_class = properties->GetInt32Property(container, vr::Prop_DeviceClass_Int32, &prop_err);
                     if (prop_err != vr::TrackedProp_Success)
                         continue;
+
+                    if (device_class != vr::TrackedDeviceClass_Controller) {
+                        // Mark it as ignored so we don't touch the device anywhere.
+                        ignored_trackers_ |= static_cast<uint64_t>(1) << i;
+                        continue;
+                    }
+
                     int32_t role = properties->GetInt32Property(container, vr::Prop_ControllerRoleHint_Int32, &prop_err);
                     if (prop_err != vr::TrackedProp_Success)
                         continue;
                     int32_t priority = properties->GetInt32Property(container, vr::Prop_ControllerHandSelectionPriority_Int32);
                     // We don't check for error on this one, it's fine to fail as it will default to priority 0.
 
-                    if (device_class == vr::TrackedDeviceClass_Controller) {
-                        if (role == vr::TrackedControllerRole_LeftHand && priority > left_priority) {
-                            left_device_index = i;
-                            left_priority = priority;
-                        } else if (role == vr::TrackedControllerRole_RightHand && priority > right_priority) {
-                            right_device_index = i;
-                            right_priority = priority;
-                        }
+                    if (role == vr::TrackedControllerRole_LeftHand && priority > left_priority) {
+                        left_device_index = i;
+                        left_priority = priority;
+                    } else if (role == vr::TrackedControllerRole_RightHand && priority > right_priority) {
+                        right_device_index = i;
+                        right_priority = priority;
                     }
                 }
             }
