@@ -41,9 +41,9 @@ private:
         linalg::vec<double, 4> rot;
     };
     struct HandState {
+        vr::TrackedDeviceIndex_t device_index_ = vr::k_unTrackedDeviceIndexInvalid;
         // The interface the driver used to update the device pose, nullptr if not taking over
         vr::IVRServerDriverHost* iface_;
-        vr::TrackedDeviceIndex_t device_index_;
         std::chrono::steady_clock::time_point lost_since_;
         //! Used for interpolation to the new pose. If we're taking over because the device lost tracking, this is @ref std::nullopt.
         std::optional<Pose> last_device_pose_;
@@ -54,9 +54,8 @@ private:
 
         void ClearWorkingData() {
             iface_ = nullptr;
-            device_index_ = vr::k_unTrackedDeviceIndexInvalid;
             lost_since_ = {};
-            last_device_pose_ = std::nullopt;
+            last_device_pose_.reset();
         }
 
         //! @ref offset_ must not be @ref std::nullopt.
@@ -70,7 +69,7 @@ private:
         }
     };
 
-    // Protects the below member.
+    // Protects the below members.
     std::mutex mutex_;
     HandState left_state_, right_state_;
 
@@ -115,16 +114,16 @@ public:
     }
 
     /**
-     * @brief Update hand pose used for controller tracking fallback.
+     * @brief Update hand pose used for controller tracking fallback for @a body_part.
      */
     void UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, solarxr_protocol::datatypes::math::Vec3f pos, solarxr_protocol::datatypes::math::Quat rot);
     /**
-     * @brief Update hand bone to raw pose offset.
+     * @brief Update hand bone to raw pose offset for @a body_part.
      */
     void UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, linalg::vec<double, 3> pos, linalg::vec<double, 4> rot);
 
     /**
-     * @brief Notify that one of our trackers were added, so hooks can ignore it.
+     * @brief Notify hooks that they should ignore tracker @a tracker_id.
      */
     void TrackerAdded(uint32_t tracker_id);
 };
