@@ -7,7 +7,6 @@
 #include "PreciseSleeper.hpp"
 #include "Threading.hpp"
 
-#include <algorithm>
 #include <functional>
 #include <system_error>
 #include <utility>
@@ -180,21 +179,8 @@ END:
     return CALL_ORIGINAL(IVRServerDriverHost_TrackedDevicePoseUpdated, _this, unWhichDevice, newPose, unPoseStructSize);
 }
 
-struct ControllerCandidate {
-    vr::TrackedDeviceIndex_t index_;
-    vr::ETrackedControllerRole role_;
-    int32_t priority_;
-
-    std::string Display() const {
-        return std::format("ControllerCandidate {{.index_ = {:>6}, .role_ = {}, .priority_ = {:>8}}}", index_, std::to_underlying(role_), priority_);
-    }
-};
-
 void Hooking::RunWorker(std::stop_token stop) {
     Threading::SetThisThreadName("Hooking worker");
-
-    std::vector<ControllerCandidate> candidates; //!< For later use, to avoid allocations in the loop.
-    candidates.reserve(vr::k_unMaxTrackedDeviceCount);
 
     PreciseSleeper sleeper;
 
@@ -208,14 +194,15 @@ void Hooking::RunWorker(std::stop_token stop) {
             std::lock_guard lock(mutex_);
 
             vr::TrackedDeviceIndex_t left_device_index = vr::k_unTrackedDeviceIndexInvalid;
+            int32_t left_priority = std::numeric_limits<int32_t>::min();
             vr::TrackedDeviceIndex_t right_device_index = vr::k_unTrackedDeviceIndexInvalid;
+            int32_t right_priority = std::numeric_limits<int32_t>::min();
 
             {
                 auto* properties = vr::VRProperties();
                 vr::ETrackedPropertyError prop_err;
 
                 // Build list of candidate controllers for later sorting based on priority.
-                candidates.clear();
                 for (vr::TrackedDeviceIndex_t i = 0; i < vr::k_unMaxTrackedDeviceCount; i++) {
                     if (ignored_trackers_ & static_cast<uint64_t>(1) << i)
                         continue;
@@ -233,32 +220,16 @@ void Hooking::RunWorker(std::stop_token stop) {
                     int32_t priority = properties->GetInt32Property(container, vr::Prop_ControllerHandSelectionPriority_Int32);
                     // We don't check for error on this one, it's fine to fail as it will default to priority 0.
 
-                    if (device_class == vr::TrackedDeviceClass_Controller && (role == vr::TrackedControllerRole_LeftHand || role == vr::TrackedControllerRole_RightHand)) {
-                        candidates.emplace_back(i, static_cast<vr::ETrackedControllerRole>(role), priority);
+                    if (device_class == vr::TrackedDeviceClass_Controller) {
+                        if (role == vr::TrackedControllerRole_LeftHand && priority > left_priority) {
+                            left_device_index = i;
+                            left_priority = priority;
+                        } else if (role == vr::TrackedControllerRole_RightHand && priority > right_priority) {
+                            right_device_index = i;
+                            right_priority = priority;
+                        }
                     }
                 }
-
-                //! Sort the candidates.
-                std::ranges::sort(candidates, [](const ControllerCandidate& a, ControllerCandidate& b) {
-                    //! Sort left before right.
-                    if (a.role_ != b.role_) {
-                        return a.role_ == vr::TrackedControllerRole_LeftHand;
-                    }
-
-                    //! Sort by priority, higher first as per the comment on @ref vr::Prop_ControllerHandSelectionPriority_Int32.
-                    return a.priority_ > b.priority_;
-                });
-                if (logger_->GetLogLevel() >= LogLevel::Trace) {
-                    logger_->Trace("[Hooking::RunWorker] Got candidate controllers: ");
-                    for (const auto& candidate : candidates) {
-                        logger_->Trace("[Hooking::RunWorker] \t{}", candidate.Display());
-                    }
-                }
-
-                if (const auto left = std::ranges::find(candidates, vr::TrackedControllerRole_LeftHand, &ControllerCandidate::role_); left != candidates.cend())
-                    left_device_index = left->index_;
-                if (const auto right = std::ranges::find(candidates, vr::TrackedControllerRole_RightHand, &ControllerCandidate::role_); right != candidates.cend())
-                    right_device_index = right->index_;
             }
 
             for (auto* state : { &left_state_, &right_state_ }) {
