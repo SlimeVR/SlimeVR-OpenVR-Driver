@@ -111,8 +111,8 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
              * before applying the universe transform below, should we only apply the universe
              * transformation or none at all? I'm not sure how to properly bring this pose into standing space.
              */
-            auto new_rotation = pose_valid ? linalg::qmul<double>({ newPose.qRotation }, { newPose.qWorldFromDriverRotation }) : linalg::vec<double, 4>{ 0.0, 0.0, 0.0, 1.0 };
-            auto new_position = pose_valid ? linalg::vec<double, 3>(newPose.vecPosition) + linalg::vec<double, 3>(newPose.vecWorldFromDriverTranslation) : linalg::vec<double, 3>{};
+            auto new_rotation = pose_valid ? linalg::qmul(Quat(newPose.qRotation), Quat(newPose.qWorldFromDriverRotation)) : Quat{ 0.0, 0.0, 0.0, 1.0 };
+            auto new_position = pose_valid ? Vec3(newPose.vecPosition) + linalg::qrot(new_rotation, Vec3(newPose.vecWorldFromDriverTranslation)) : Vec3{};
             if (pose_valid && universe) {
                 //! @todo Reduce amount of conversions?
                 vr::HmdQuaternion_t q = new_rotation;
@@ -364,7 +364,7 @@ Hooking::~Hooking() {
     logger_->Info("[Hooking] Shutdown done");
 }
 
-void Hooking::UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, solarxr_protocol::datatypes::math::Vec3f pos, solarxr_protocol::datatypes::math::Quat rot) {
+void Hooking::UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, Vec3 pos, Quat rot) {
     using solarxr_protocol::datatypes::BodyPart;
     assert(body_part == BodyPart::LEFT_HAND || body_part == BodyPart::RIGHT_HAND);
 
@@ -372,7 +372,7 @@ void Hooking::UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, so
     HandState& state = body_part == BodyPart::LEFT_HAND ? left_state_ : right_state_;
     state.bone_pose_ = { pos, rot };
 }
-void Hooking::UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, linalg::vec<double, 3> pos, linalg::vec<double, 4> rot) {
+void Hooking::UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, Vec3 pos, Quat rot) {
     using solarxr_protocol::datatypes::BodyPart;
     assert(body_part == BodyPart::LEFT_HAND || body_part == BodyPart::RIGHT_HAND);
 
