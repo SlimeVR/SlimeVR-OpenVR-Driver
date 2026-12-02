@@ -36,9 +36,11 @@ private:
     std::atomic_bool temp_disable_controller_tracking_fallback_ = false;
     std::atomic_uint64_t ignored_trackers_ = 0;
 
+    using Vec3 = linalg::vec<double, 3>;
+    using Quat = linalg::vec<double, 4>;
     struct Pose {
-        linalg::vec<double, 3> pos;
-        linalg::vec<double, 4> rot;
+        Vec3 pos;
+        Quat rot;
     };
     struct HandState {
         vr::TrackedDeviceIndex_t device_index_ = vr::k_unTrackedDeviceIndexInvalid;
@@ -116,11 +118,11 @@ public:
     /**
      * @brief Update hand pose used for controller tracking fallback for @a body_part.
      */
-    void UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, solarxr_protocol::datatypes::math::Vec3f pos, solarxr_protocol::datatypes::math::Quat rot);
+    void UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, Vec3 pos, Quat rot);
     /**
      * @brief Update hand bone to raw pose offset for @a body_part.
      */
-    void UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, linalg::vec<double, 3> pos, linalg::vec<double, 4> rot);
+    void UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, Vec3 pos, Quat rot);
     /**
      * @brief Clear saved fallback offsets and working data.
      */
