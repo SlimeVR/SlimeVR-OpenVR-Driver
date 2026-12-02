@@ -121,6 +121,10 @@ public:
      * @brief Update hand bone to raw pose offset for @a body_part.
      */
     void UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, linalg::vec<double, 3> pos, linalg::vec<double, 4> rot);
+    /**
+     * @brief Clear saved fallback offsets and working data.
+     */
+    void ClearControllerTrackingFallbackData();
 
     /**
      * @brief Notify hooks that they should ignore tracker @a tracker_id.
