@@ -34,9 +34,9 @@ private:
     std::atomic_bool controller_tracking_fallback_enabled_ = false;
     // Used in VRDriver when a reset is taking place
     std::atomic_bool temp_disable_controller_tracking_fallback_ = false;
-    std::atomic_bool takeover_interpolation_ = false;
-    std::atomic_uint64_t takeover_interpolation_duration_ms_ = 500;
     std::atomic<double> takeover_deadzone_meters_ = 0.20;
+    std::atomic_bool takeover_interpolation_ = false;
+    std::atomic<double> takeover_interpolation_range_meters_ = 0.50;
 
     std::atomic_uint64_t ignored_trackers_ = 0;
 
@@ -50,7 +50,6 @@ private:
         vr::TrackedDeviceIndex_t device_index_ = vr::k_unTrackedDeviceIndexInvalid;
         // The interface the driver used to update the device pose, nullptr if not taking over
         vr::IVRServerDriverHost* iface_;
-        std::chrono::steady_clock::time_point lost_since_;
         //! Used for interpolation to the new pose. If we're taking over because the device lost tracking, this is @ref std::nullopt.
         std::optional<Pose> last_device_pose_;
         Pose bone_pose_;
@@ -60,7 +59,6 @@ private:
 
         void ClearWorkingData() {
             iface_ = nullptr;
-            lost_since_ = {};
             last_device_pose_.reset();
         }
 
