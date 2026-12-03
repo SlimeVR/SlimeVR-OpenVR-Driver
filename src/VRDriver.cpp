@@ -506,6 +506,7 @@ void VRDriver::OnBridgeMessage(const rpc::RpcMessageHeader* msg) {
             break;
 
         auto lifecycle = resp->lifecycle();
+        logger_->Info("Got ResetStatusResponse(reset_type={} lifecycle={})", rpc::EnumNameResetType(resp->reset_type()), rpc::EnumNameResetLifecycle(lifecycle));
         switch (lifecycle) {
         case rpc::ResetLifecycle::RUNNING:
             // Reset just started, or is counting down
