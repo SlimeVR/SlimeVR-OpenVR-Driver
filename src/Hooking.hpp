@@ -34,6 +34,10 @@ private:
     std::atomic_bool controller_tracking_fallback_enabled_ = false;
     // Used in VRDriver when a reset is taking place
     std::atomic_bool temp_disable_controller_tracking_fallback_ = false;
+    std::atomic_bool takeover_interpolation_ = false;
+    std::atomic_uint64_t takeover_interpolation_duration_ms_ = 500;
+    std::atomic<double> takeover_deadzone_meters_ = 0.20;
+
     std::atomic_uint64_t ignored_trackers_ = 0;
 
     using Vec3 = linalg::vec<double, 3>;
@@ -96,24 +100,15 @@ public:
     bool ControllerTrackingFallbackEnabled() const {
         return controller_tracking_fallback_enabled_;
     }
-    /**
-     * @brief Control whether we will override tracking of lost controllers.
-     */
-    void SetControllerTrackingFallbackEnabled(bool enabled) {
-        bool prev = controller_tracking_fallback_enabled_.exchange(enabled);
-        //! @todo Ensure this is thread-safe
-        if (enabled && !prev) {
-            // Just enabled, spawn thread.
-            worker_ = std::jthread([this](std::stop_token stop) { return RunWorker(stop); });
-        } else if (!enabled && prev) {
-            worker_.request_stop();
-        }
-    }
-
     void TempDisableControllerTrackingFallback(bool disable) {
         temp_disable_controller_tracking_fallback_ = disable;
         temp_disable_controller_tracking_fallback_.notify_one();
     }
+
+    /**
+     * @brief Notify that some driver settings have been changed.
+     */
+    void SettingsUpdated(const solarxr_protocol::rpc::DriverSettingsResponse& new_settings);
 
     /**
      * @brief Update hand pose used for controller tracking fallback for @a body_part.
