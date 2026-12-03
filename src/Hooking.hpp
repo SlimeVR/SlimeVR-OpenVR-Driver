@@ -40,7 +40,7 @@ private:
     using Quat = linalg::vec<double, 4>;
     struct Pose {
         Vec3 pos;
-        Quat rot;
+        Quat rot{ 0.0, 0.0, 0.0, 1.0 };
     };
     struct HandState {
         vr::TrackedDeviceIndex_t device_index_ = vr::k_unTrackedDeviceIndexInvalid;
