@@ -431,8 +431,13 @@ void VRDriver::OnBridgeMessage(const rpc::RpcMessageHeader* msg) {
     switch (msg->message_type()) {
     case RpcMessage::DriverSettingsResponse: {
         auto resp = msg->message_as<rpc::DriverSettingsResponse>();
+        if (!resp) {
+            logger_->Warn("Got DriverSettingsResponse without data, ignoring");
+            break;
+        }
+
         if (hooking_) {
-            hooking_->SetControllerTrackingFallbackEnabled(resp->controller_tracking_fallback());
+            hooking_->SettingsUpdated(*resp);
         }
 
         break;
