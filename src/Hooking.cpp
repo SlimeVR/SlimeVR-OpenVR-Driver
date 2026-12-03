@@ -8,6 +8,7 @@
 #include "Threading.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <numbers>
 #include <system_error>
@@ -78,6 +79,18 @@ void UnprotectVtable(void** vtable, std::function<void()> callback) {
     mprotect(aligned, page_size, PROT_READ | PROT_EXEC);
 }
 #endif // !defined(_WIN32)
+
+template <typename T>
+    requires std::is_arithmetic_v<T>
+inline T Clamp(T val, T min, T max) {
+    return std::max(min, std::min(val, max));
+}
+
+template <typename T>
+    requires std::is_floating_point_v<T>
+inline T RemapClamped(T from, T from_min, T from_max, T to_min, T to_max) {
+    return to_min + Clamp(((from - from_min) / (from_max - from_min)), T{}, T{ 1.0 }) * (to_max - to_min);
+}
 
 }; // namespace
 
@@ -160,6 +173,7 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
                 }
 
                 pose.emplace(world_position, world_rotation);
+                state->last_device_pose_ = *pose;
                 if constexpr (DEBUGGING_POSE_TRANSFORMS)
                     state->bone_pose_ = *pose;
             }
@@ -172,7 +186,7 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
             // Otherwise, if the pose is valid, check if it diverges from the hand bone by a lot.
             if (!should_takeover) {
                 // pose is guaranteed to be valid
-                diff_m_sq = abs(linalg::length2(pose->pos - hand_pose.pos));
+                diff_m_sq = abs(linalg::length2(hand_pose.pos - pose->pos));
                 should_takeover = diff_m_sq > (deadzone_m * deadzone_m);
             }
 
@@ -188,8 +202,6 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
                         instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {}", unWhichDevice);
                     }
                     state->iface_ = _this;
-                    state->lost_since_ = std::chrono::steady_clock::now();
-                    state->last_device_pose_ = pose;
                 } else {
                     instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] No longer overriding tracking for {}", unWhichDevice);
                     state->ClearWorkingData();
@@ -278,17 +290,24 @@ void Hooking::RunWorker(std::stop_token stop) {
                 if (state->iface_ && state->offset_) {
                     Pose pose = state->GetRawFromBone();
 
-                    if (takeover_interpolation_.load(std::memory_order_relaxed)) {
-                        uint64_t interpolation_period_ms = takeover_interpolation_duration_ms_.load(std::memory_order_relaxed);
-                        if (state->last_device_pose_) {
-                            auto now = std::chrono::steady_clock::now();
-                            uint64_t time_since_loss = std::chrono::duration_cast<std::chrono::milliseconds>(now - state->lost_since_).count();
-                            if (time_since_loss < interpolation_period_ms) {
-                                const double t = static_cast<double>(time_since_loss) / static_cast<double>(interpolation_period_ms);
-                                logger_->Trace("[Hooking::RunWorker] Interpolating from sample {} ago (t={}) for {}", time_since_loss, t, state->device_index_);
-                                pose.pos = linalg::lerp(state->last_device_pose_->pos, pose.pos, t);
-                                pose.rot = linalg::qslerp(state->last_device_pose_->rot, pose.rot, t);
-                            }
+                    if (takeover_interpolation_.load(std::memory_order_relaxed) && state->last_device_pose_) {
+                        const double deadzone_m = takeover_deadzone_meters_.load(std::memory_order_relaxed);
+                        const double deadzone_m_sq = deadzone_m * deadzone_m;
+                        const double range_m = takeover_interpolation_range_meters_.load(std::memory_order_relaxed);
+                        const double range_m_sq = range_m * range_m;
+                        const double diff_m_sq = abs(linalg::length2(pose.pos - state->last_device_pose_->pos));
+                        if (diff_m_sq < range_m_sq) {
+                            const double t = diff_m_sq / range_m_sq;
+
+                            // Remap so t=0 is at deadzone, t=1 is at the end of deadzone, instead of snapping
+                            // somewhere inbetween after deadzone
+                            // https://github.com/SlimeVR/SlimeVR-Server/blob/6232492ffbc3d5affc11600b588d40b8ebe4734e/server/core/src/main/java/com/jme3/math/FastMath.kt#L680
+                            const double min = deadzone_m_sq / range_m_sq;
+                            // const double t_mapped = Clamp(((t - min) / (range_m_sq - min)), 0.0, 1.0);
+                            const double t_mapped = RemapClamped(t, min, 1.0, 0.0, 1.0);
+                            logger_->Trace("[Hooking::RunWorker] Interpolating at t_mapped={} (diff_m_sq={:.4f}, deadzone_m_sq={:.4f} t={} min={:.4f}) for {}", t_mapped, diff_m_sq, deadzone_m_sq, t, min, state->device_index_);
+                            pose.pos = linalg::lerp(state->last_device_pose_->pos, pose.pos, t_mapped);
+                            pose.rot = linalg::qslerp(state->last_device_pose_->rot, pose.rot, t_mapped);
                         }
                     }
 
@@ -378,17 +397,17 @@ void Hooking::SettingsUpdated(const solarxr_protocol::rpc::DriverSettingsRespons
 
     takeover_deadzone_meters_.store(new_settings.controller_tracking_fallback_pose_deadzone(), std::memory_order_relaxed);
     takeover_interpolation_.store(new_settings.controller_tracking_fallback_interpolation(), std::memory_order_relaxed);
-    takeover_interpolation_duration_ms_.store(new_settings.controller_tracking_fallback_interpolation_duration() * 1000.0, std::memory_order_relaxed);
+    takeover_interpolation_range_meters_.store(new_settings.controller_tracking_fallback_interpolation_range(), std::memory_order_relaxed);
 
     logger_->Info("[Hooking] New settings: \n"
                   "\tcontroller_tracking_fallback = {}\n"
                   "\ttakeover_deadzone_meters = {}\n"
                   "\ttakeover_interpolation = {}\n"
-                  "\ttakeover_interpolation_duration_ms = {}",
+                  "\ttakeover_interpolation_range_meters = {}",
                   controller_tracking_fallback_enabled_.load(),
                   takeover_deadzone_meters_.load(),
                   takeover_interpolation_.load(),
-                  takeover_interpolation_duration_ms_.load());
+                  takeover_interpolation_range_meters_.load());
 }
 
 void Hooking::UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, Vec3 pos, Quat rot) {
