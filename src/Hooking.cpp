@@ -7,6 +7,7 @@
 #include "PreciseSleeper.hpp"
 #include "Threading.hpp"
 
+#include <atomic>
 #include <functional>
 #include <numbers>
 #include <system_error>
@@ -26,12 +27,6 @@
 //! Enable this if you need to debug the application of pose transformations in the TrackedDevicePoseUpdated hook.
 //! When enabled, does some hackery to directly use our computed standing pose as the override pose for the device.
 constexpr bool DEBUGGING_POSE_TRANSFORMS = false;
-constexpr double MAX_POSITION_DIVERGENCE_BEFORE_TAKEOVER_SQUARED = 0.15 * 0.15;
-//! Whether we should interpolate between the last good device pose and the hand bone pose when takeover begins.
-constexpr bool TAKEOVER_INTERPOLATION = true;
-//! How long we should do interpolation for; as the elapsed time since the start of takeover increases, the pose
-//! is more aligned with the hand bone pose.
-constexpr auto TAKEOVER_INTERPOLATION_PERIOD = std::chrono::milliseconds(250);
 constexpr auto WORKER_THREAD_INTERVAL = std::chrono::milliseconds(2);
 
 // Utilities internal to this TU.
@@ -101,7 +96,7 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
 
     if (unWhichDevice == vr::k_unTrackedDeviceIndex_Hmd || unWhichDevice == vr::k_unTrackedDeviceIndexInvalid
         || unPoseStructSize < sizeof(vr::DriverPose_t)
-        || !instance_->controller_tracking_fallback_enabled_
+        || !instance_->controller_tracking_fallback_enabled_.load(std::memory_order_relaxed)
         || instance_->temp_disable_controller_tracking_fallback_
         || instance_->ignored_trackers_ & (static_cast<uint64_t>(1) << unWhichDevice) //
     ) {
@@ -171,21 +166,22 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
 
             // Unconditionally do it if the pose is not valid, or debugging pose transforms.
             bool should_takeover = DEBUGGING_POSE_TRANSFORMS || !pose;
-            double diff = -1.0;
+            double diff_m_sq = -1.0;
+            double deadzone_m = instance_->takeover_deadzone_meters_.load(std::memory_order_relaxed);
 
             // Otherwise, if the pose is valid, check if it diverges from the hand bone by a lot.
             if (!should_takeover) {
                 // pose is guaranteed to be valid
-                diff = abs(linalg::length2(pose->pos - hand_pose.pos));
-                should_takeover = diff > MAX_POSITION_DIVERGENCE_BEFORE_TAKEOVER_SQUARED;
+                diff_m_sq = abs(linalg::length2(pose->pos - hand_pose.pos));
+                should_takeover = diff_m_sq > (deadzone_m * deadzone_m);
             }
 
             bool already_performing_takeover = state->iface_ != nullptr;
             if (should_takeover != already_performing_takeover) {
                 // The device has either regained good enough tracking, or just lost tracking / diverged enough.
                 if (should_takeover) {
-                    if (diff != -1.0) {
-                        instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {} (pose difference exceeded allowed range {} > {})", unWhichDevice, diff, MAX_POSITION_DIVERGENCE_BEFORE_TAKEOVER_SQUARED);
+                    if (diff_m_sq != -1.0) {
+                        instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {} (pose difference exceeded allowed range {} > {}^2)", unWhichDevice, diff_m_sq, deadzone_m);
                     } else if (!pose) {
                         instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {} (tracking lost)", unWhichDevice);
                     } else {
@@ -282,12 +278,13 @@ void Hooking::RunWorker(std::stop_token stop) {
                 if (state->iface_ && state->offset_) {
                     Pose pose = state->GetRawFromBone();
 
-                    if constexpr (TAKEOVER_INTERPOLATION) {
+                    if (takeover_interpolation_.load(std::memory_order_relaxed)) {
+                        uint64_t interpolation_period_ms = takeover_interpolation_duration_ms_.load(std::memory_order_relaxed);
                         if (state->last_device_pose_) {
                             auto now = std::chrono::steady_clock::now();
-                            auto time_since_loss = std::chrono::duration_cast<std::chrono::milliseconds>(now - state->lost_since_);
-                            if (time_since_loss < TAKEOVER_INTERPOLATION_PERIOD) {
-                                const double t = static_cast<double>(time_since_loss.count()) / static_cast<double>(TAKEOVER_INTERPOLATION_PERIOD.count());
+                            uint64_t time_since_loss = std::chrono::duration_cast<std::chrono::milliseconds>(now - state->lost_since_).count();
+                            if (time_since_loss < interpolation_period_ms) {
+                                const double t = static_cast<double>(time_since_loss) / static_cast<double>(interpolation_period_ms);
                                 logger_->Trace("[Hooking::RunWorker] Interpolating from sample {} ago (t={}) for {}", time_since_loss, t, state->device_index_);
                                 pose.pos = linalg::lerp(state->last_device_pose_->pos, pose.pos, t);
                                 pose.rot = linalg::qslerp(state->last_device_pose_->rot, pose.rot, t);
@@ -364,6 +361,34 @@ Hooking::~Hooking() {
         driver_host_vtable[IVRServerDriverHost_TrackedDevicePoseUpdated_VtableIdx] = reinterpret_cast<void*>(og_IVRServerDriverHost_TrackedDevicePoseUpdated_);
     });
     logger_->Info("[Hooking] Shutdown done");
+}
+
+void Hooking::SettingsUpdated(const solarxr_protocol::rpc::DriverSettingsResponse& new_settings) {
+    logger_->Info("[Hooking] Updating settings");
+
+    bool controller_tracking_fallback_enabled = new_settings.controller_tracking_fallback();
+    bool prev_enabled = controller_tracking_fallback_enabled_.exchange(controller_tracking_fallback_enabled);
+    //! @todo Ensure this is thread-safe
+    if (controller_tracking_fallback_enabled && !prev_enabled) {
+        // Just enabled, spawn thread.
+        worker_ = std::jthread([this](std::stop_token stop) { return RunWorker(stop); });
+    } else if (!controller_tracking_fallback_enabled && prev_enabled) {
+        worker_.request_stop();
+    }
+
+    takeover_deadzone_meters_.store(new_settings.controller_tracking_fallback_pose_deadzone(), std::memory_order_relaxed);
+    takeover_interpolation_.store(new_settings.controller_tracking_fallback_interpolation(), std::memory_order_relaxed);
+    takeover_interpolation_duration_ms_.store(new_settings.controller_tracking_fallback_interpolation_duration() * 1000.0, std::memory_order_relaxed);
+
+    logger_->Info("[Hooking] New settings: \n"
+                  "\tcontroller_tracking_fallback = {}\n"
+                  "\ttakeover_deadzone_meters = {}\n"
+                  "\ttakeover_interpolation = {}\n"
+                  "\ttakeover_interpolation_duration_ms = {}",
+                  controller_tracking_fallback_enabled_.load(),
+                  takeover_deadzone_meters_.load(),
+                  takeover_interpolation_.load(),
+                  takeover_interpolation_duration_ms_.load());
 }
 
 void Hooking::UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, Vec3 pos, Quat rot) {
