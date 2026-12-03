@@ -27,6 +27,10 @@
 //! When enabled, does some hackery to directly use our computed standing pose as the override pose for the device.
 constexpr bool DEBUGGING_POSE_TRANSFORMS = false;
 constexpr double MAX_POSITION_DIVERGENCE_BEFORE_TAKEOVER_SQUARED = 0.15 * 0.15;
+//! Whether we should interpolate between the last good device pose and the hand bone pose when takeover begins.
+constexpr bool TAKEOVER_INTERPOLATION = true;
+//! How long we should do interpolation for; as the elapsed time since the start of takeover increases, the pose
+//! is more aligned with the hand bone pose.
 constexpr auto TAKEOVER_INTERPOLATION_PERIOD = std::chrono::milliseconds(250);
 constexpr auto WORKER_THREAD_INTERVAL = std::chrono::milliseconds(2);
 
@@ -276,25 +280,20 @@ void Hooking::RunWorker(std::stop_token stop) {
                 }
 
                 if (state->iface_ && state->offset_) {
-                    const Pose pose = state->GetRawFromBone();
+                    Pose pose = state->GetRawFromBone();
 
-                    /**
-                     * @todo Re-enable when it's working better, right now the rotation interpolation
-                     *       starts flipped 180deg, and the position interpolation starts at the tail
-                     *       of the controller, somehow?
-                     */
-#if 0
-                    if (state.last_device_pose_) {
-                        auto now = std::chrono::steady_clock::now();
-                        auto time_since_loss = std::chrono::duration_cast<std::chrono::milliseconds>(now - state.lost_since_);
-                        if (time_since_loss < TAKEOVER_INTERPOLATION_PERIOD) {
-                            const double t = static_cast<double>(time_since_loss.count()) / static_cast<double>(TAKEOVER_INTERPOLATION_PERIOD.count());
-                            logger_->Trace("[Hooking::RunWorker] Interpolating from sample {} ago (t={}) for {}", time_since_loss, t, state.device_index_);
-                            pose.pos = linalg::lerp(state.last_device_pose_->pos, pose.pos, t);
-                            pose.rot = linalg::qslerp(state.last_device_pose_->rot, pose.rot, t);
+                    if constexpr (TAKEOVER_INTERPOLATION) {
+                        if (state->last_device_pose_) {
+                            auto now = std::chrono::steady_clock::now();
+                            auto time_since_loss = std::chrono::duration_cast<std::chrono::milliseconds>(now - state->lost_since_);
+                            if (time_since_loss < TAKEOVER_INTERPOLATION_PERIOD) {
+                                const double t = static_cast<double>(time_since_loss.count()) / static_cast<double>(TAKEOVER_INTERPOLATION_PERIOD.count());
+                                logger_->Trace("[Hooking::RunWorker] Interpolating from sample {} ago (t={}) for {}", time_since_loss, t, state->device_index_);
+                                pose.pos = linalg::lerp(state->last_device_pose_->pos, pose.pos, t);
+                                pose.rot = linalg::qslerp(state->last_device_pose_->rot, pose.rot, t);
+                            }
                         }
                     }
-#endif
 
                     vr::DriverPose_t override_pose{
                         .qWorldFromDriverRotation = {
