@@ -8,6 +8,7 @@
 #include "Threading.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <numbers>
 #include <system_error>
