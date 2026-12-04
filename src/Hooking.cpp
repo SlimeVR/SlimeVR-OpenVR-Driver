@@ -110,7 +110,6 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
     if (unWhichDevice == vr::k_unTrackedDeviceIndex_Hmd || unWhichDevice == vr::k_unTrackedDeviceIndexInvalid
         || unPoseStructSize < sizeof(vr::DriverPose_t)
         || !instance_->controller_tracking_fallback_enabled_.load(std::memory_order_relaxed)
-        || instance_->temp_disable_controller_tracking_fallback_
         || instance_->ignored_trackers_ & (static_cast<uint64_t>(1) << unWhichDevice) //
     ) {
         // short-circuit
@@ -150,9 +149,7 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
                 state->offset_.emplace(Vec3{}, Quat{ 0.0, 0.0, 0.0, 1.0 });
         }
 
-        if (state && state->offset_) {
-            auto hand_pose = state->GetRawFromBone();
-
+        if (state) {
             std::optional<Pose> pose;
             if (newPose.deviceIsConnected && newPose.poseIsValid && newPose.result == vr::TrackingResult_Running_OK) {
                 auto head_rotation = Quat(newPose.qRotation);
@@ -178,38 +175,42 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
                     state->bone_pose_ = *pose;
             }
 
-            // Unconditionally do it if the pose is not valid, or debugging pose transforms.
-            bool should_takeover = DEBUGGING_POSE_TRANSFORMS || !pose;
-            double diff_m_sq = -1.0;
-            double deadzone_m = instance_->takeover_deadzone_meters_.load(std::memory_order_relaxed);
+            if (state->offset_) {
+                auto hand_pose = state->GetRawFromBone();
 
-            // Otherwise, if the pose is valid, check if it diverges from the hand bone by a lot.
-            if (!should_takeover) {
-                // pose is guaranteed to be valid
-                diff_m_sq = abs(linalg::length2(hand_pose.pos - pose->pos));
-                should_takeover = diff_m_sq > (deadzone_m * deadzone_m);
-            }
+                // Unconditionally do it if the pose is not valid, or debugging pose transforms.
+                bool should_takeover = DEBUGGING_POSE_TRANSFORMS || !pose;
+                double diff_m_sq = -1.0;
+                double deadzone_m = instance_->takeover_deadzone_meters_.load(std::memory_order_relaxed);
 
-            bool already_performing_takeover = state->iface_ != nullptr;
-            if (should_takeover != already_performing_takeover) {
-                // The device has either regained good enough tracking, or just lost tracking / diverged enough.
-                if (should_takeover) {
-                    if (diff_m_sq != -1.0) {
-                        instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {} (pose difference exceeded allowed range {} > {}^2)", unWhichDevice, diff_m_sq, deadzone_m);
-                    } else if (!pose) {
-                        instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {} (tracking lost)", unWhichDevice);
-                    } else {
-                        instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {}", unWhichDevice);
-                    }
-                    state->iface_ = _this;
-                } else {
-                    instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] No longer overriding tracking for {}", unWhichDevice);
-                    state->ClearWorkingData();
+                // Otherwise, if the pose is valid, check if it diverges from the hand bone by a lot.
+                if (!should_takeover) {
+                    // pose is guaranteed to be valid
+                    diff_m_sq = abs(linalg::length2(hand_pose.pos - pose->pos));
+                    should_takeover = diff_m_sq > (deadzone_m * deadzone_m);
                 }
-            }
 
-            if (should_takeover) {
-                return;
+                bool already_performing_takeover = state->iface_ != nullptr;
+                if (should_takeover != already_performing_takeover) {
+                    // The device has either regained good enough tracking, or just lost tracking / diverged enough.
+                    if (should_takeover) {
+                        if (diff_m_sq != -1.0) {
+                            instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {} (pose difference exceeded allowed range {} > {}^2)", unWhichDevice, diff_m_sq, deadzone_m);
+                        } else if (!pose) {
+                            instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {} (tracking lost)", unWhichDevice);
+                        } else {
+                            instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] Now overriding tracking for {}", unWhichDevice);
+                        }
+                        state->iface_ = _this;
+                    } else {
+                        instance_->logger_->Info("[Hooking::TrackedDevicePoseUpdated] No longer overriding tracking for {}", unWhichDevice);
+                        state->iface_ = nullptr;
+                    }
+                }
+
+                if (should_takeover) {
+                    return;
+                }
             }
         }
     }
@@ -224,12 +225,9 @@ void Hooking::RunWorker(std::stop_token stop) {
     PreciseSleeper sleeper;
 
     while (!stop.stop_requested()) {
-        temp_disable_controller_tracking_fallback_.wait(true);
-
         const auto begin = std::chrono::steady_clock::now();
 
-        // Scoped so we drop the mutex before sleep.
-        {
+        if (controller_tracking_fallback_enabled_.load(std::memory_order_relaxed)) {
             std::lock_guard lock(mutex_);
 
             vr::TrackedDeviceIndex_t left_device_index = vr::k_unTrackedDeviceIndexInvalid;
@@ -423,9 +421,9 @@ void Hooking::UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, Ve
     HandState& state = body_part == BodyPart::LEFT_HAND ? left_state_ : right_state_;
     state.bone_pose_ = { pos, rot };
 }
-void Hooking::UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, Vec3 pos, Quat rot) {
+void Hooking::UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part) {
     if constexpr (DEBUGGING_POSE_TRANSFORMS) {
-        logger_->Trace("[Hooking] Ignoring hand bone->raw offset update for {} when debugging pose transforms", EnumNameBodyPart(body_part));
+        logger_->Trace("[Hooking] Ignoring hand bone->raw offset update request for {} when debugging pose transforms", EnumNameBodyPart(body_part));
         return;
     }
 
@@ -434,16 +432,23 @@ void Hooking::UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, Vec3
 
     std::lock_guard lock(mutex_);
     HandState& state = body_part == BodyPart::LEFT_HAND ? left_state_ : right_state_;
-    state.offset_.emplace(pos, rot);
-    logger_->Info("[Hooking] Got hand bone->raw offset for {}: pos={{{}, {}, {}}}, rot={{{}, {}, {}, {}}}", EnumNameBodyPart(body_part), pos.x, pos.y, pos.z, rot.w, rot.x, rot.y, rot.z);
+    if (!state.last_device_pose_) {
+        logger_->Warn("[Hooking] Not updating hand bone->raw offset for {} as the controller device doesn't have a last good pose", EnumNameBodyPart(body_part));
+        return;
+    }
+
+    auto pos_offset = linalg::qrot(linalg::qinv(state.last_device_pose_->rot), state.last_device_pose_->pos - state.bone_pose_.pos);
+    auto rot_offset = linalg::qmul(state.last_device_pose_->rot, linalg::qinv(state.bone_pose_.rot));
+    state.offset_.emplace(pos_offset, rot_offset);
+    logger_->Info("[Hooking] Got hand bone->raw offset for {}: pos={{{}, {}, {}}}, rot={{{}, {}, {}, {}}}", EnumNameBodyPart(body_part),
+                  pos_offset.x, pos_offset.y, pos_offset.z, rot_offset.w, rot_offset.x, rot_offset.y, rot_offset.z);
 }
 void Hooking::ClearControllerTrackingFallbackData() {
     std::lock_guard lock(mutex_);
     for (HandState* state : { &left_state_, &right_state_ }) {
         state->offset_.reset();
-        state->ClearWorkingData();
     }
-    logger_->Info("[Hooking] Cleared hand bone->raw offsets and working data");
+    logger_->Info("[Hooking] Cleared hand bone->raw offsets");
 }
 
 void Hooking::TrackerAdded(uint32_t tracker_id) {
