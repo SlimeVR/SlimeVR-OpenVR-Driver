@@ -32,8 +32,6 @@ private:
     MAKE_HOOK(IVRServerDriverHost, TrackedDevicePoseUpdated, void, uint32_t, const vr::DriverPose_t&, uint32_t);
 
     std::atomic_bool controller_tracking_fallback_enabled_ = false;
-    // Used in VRDriver when a reset is taking place
-    std::atomic_bool temp_disable_controller_tracking_fallback_ = false;
     std::atomic<double> takeover_deadzone_meters_ = 0.20;
     std::atomic_bool takeover_interpolation_ = false;
     std::atomic<double> takeover_interpolation_range_meters_ = 0.50;
@@ -50,13 +48,18 @@ private:
         vr::TrackedDeviceIndex_t device_index_ = vr::k_unTrackedDeviceIndexInvalid;
         // The interface the driver used to update the device pose, nullptr if not taking over
         vr::IVRServerDriverHost* iface_;
-        //! Used for interpolation to the new pose. If we're taking over because the device lost tracking, this is @ref std::nullopt.
+        //! Used for interpolation to the new pose, and for calibration of @ref offset_.
+        //! If the device has never had a valid pose, this is @ref std::nullopt.
         std::optional<Pose> last_device_pose_;
         Pose bone_pose_;
         std::optional<Pose> offset_;
 
         HandState() { ClearWorkingData(); }
 
+        /**
+         * @brief Clear the stored working data for this hand, e.g. when the active controller
+         *        has changed.
+         */
         void ClearWorkingData() {
             iface_ = nullptr;
             last_device_pose_.reset();
@@ -98,10 +101,6 @@ public:
     bool ControllerTrackingFallbackEnabled() const {
         return controller_tracking_fallback_enabled_;
     }
-    void TempDisableControllerTrackingFallback(bool disable) {
-        temp_disable_controller_tracking_fallback_ = disable;
-        temp_disable_controller_tracking_fallback_.notify_one();
-    }
 
     /**
      * @brief Notify that some driver settings have been changed.
@@ -113,9 +112,10 @@ public:
      */
     void UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, Vec3 pos, Quat rot);
     /**
-     * @brief Update hand bone to raw pose offset for @a body_part.
+     * @brief Request to update hand bone to raw pose offset for @a body_part,
+     *        using the latest device and bone poses submitted with @ref UpdateHandPose.
      */
-    void UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part, Vec3 pos, Quat rot);
+    void UpdateOffset(solarxr_protocol::datatypes::BodyPart body_part);
     /**
      * @brief Clear saved fallback offsets and working data.
      */
