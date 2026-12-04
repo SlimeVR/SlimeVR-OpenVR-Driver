@@ -502,24 +502,11 @@ void VRDriver::OnBridgeMessage(const rpc::RpcMessageHeader* msg) {
         }
 
         auto resp = msg->message_as<rpc::ResetStatusResponse>();
-        if (resp->reset_type() != rpc::ResetType::FULL)
-            break;
-
+        auto reset_type = resp->reset_type();
         auto lifecycle = resp->lifecycle();
         logger_->Info("Got ResetStatusResponse(reset_type={} lifecycle={})", rpc::EnumNameResetType(resp->reset_type()), rpc::EnumNameResetLifecycle(lifecycle));
-        switch (lifecycle) {
-        case rpc::ResetLifecycle::RUNNING:
-            // Reset just started, or is counting down
-            // Disable tracking fallback so when the reset is done we can re-calculate the offset.
-            logger_->Info("Full reset pending, disabling controller tracking fallback temporarily");
-            hooking_->TempDisableControllerTrackingFallback(true);
-            break;
-        case rpc::ResetLifecycle::CANCELED:
-        case rpc::ResetLifecycle::FAILED: {
-            hooking_->TempDisableControllerTrackingFallback(false);
-            break;
-        }
-        case rpc::ResetLifecycle::DONE: {
+
+        if (reset_type == rpc::ResetType::FULL && lifecycle == rpc::ResetLifecycle::DONE) {
             auto body_parts = resp->body_parts();
 
             bool left_hand_included = body_parts == nullptr || body_parts->size() == 0 || std::ranges::contains(body_parts->cbegin(), body_parts->cend(), BodyPart::LEFT_HAND);
@@ -528,8 +515,6 @@ void VRDriver::OnBridgeMessage(const rpc::RpcMessageHeader* msg) {
             calculate_raw_pose_offset_next_skeleton_frame_[0] = left_hand_included;
             calculate_raw_pose_offset_next_skeleton_frame_[1] = right_hand_included;
             logger_->Info("Full reset finished, queued offset update (left {}, right {})", left_hand_included, right_hand_included);
-            break;
-        }
         }
 
         break;
@@ -625,9 +610,6 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
         auto update = msg->message_as<driver_protocol::SkeletonUpdate>();
         auto bones = update->bones();
 
-        // So we can fire-off the DriverSettingsRequest later
-        bool calculated_raw_pose_offset = false;
-
         for (auto bone : *bones) {
             auto body_part = bone->body_part();
             if (body_part == BodyPart::NONE || body_part == BodyPart::HEAD)
@@ -642,41 +624,11 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
             if (hooking_ && (body_part == BodyPart::LEFT_HAND || body_part == BodyPart::RIGHT_HAND)) {
                 hooking_->UpdateHandPose(body_part, *tail_position, *orientation);
 
-                //! @todo Make this less ugly
                 const size_t idx = body_part == BodyPart::LEFT_HAND ? 0 : 1;
-
                 // Notify hooking of the new hand bone to raw pose offset
                 if (calculate_raw_pose_offset_next_skeleton_frame_[idx]) {
-                    // Find the controller
-                    auto device = std::ranges::find(feeder_devices_, body_part, &DeviceData::role);
-
-                    if (device != feeder_devices_.cend()) {
-                        vr::TrackedDeviceIndex_t device_index = device - feeder_devices_.cbegin();
-                        vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
-                        vr::VRServerDriverHost()->GetRawTrackedDevicePoses(0.f, poses, device_index + 1);
-
-                        const vr::TrackedDevicePose_t& pose = poses[device_index];
-                        vr::HmdVector3_t pos = GetPosition(pose.mDeviceToAbsoluteTracking);
-                        vr::HmdQuaternion_t rot = GetRotation(pose.mDeviceToAbsoluteTracking);
-                        if (current_universe_) {
-                            current_universe_->second.Apply(pos, rot);
-                        }
-
-                        linalg::vec<double, 3> l_pos(pos);
-                        linalg::vec<double, 3> l_tail_position(*tail_position);
-                        linalg::vec<double, 4> l_rotation(rot);
-                        linalg::vec<double, 4> l_orientation(*orientation);
-
-                        auto pos_offset = linalg::qrot(linalg::qinv(l_rotation), l_pos - l_tail_position);
-                        auto rot_offset = linalg::qmul(l_rotation, linalg::qinv(l_orientation));
-
-                        hooking_->UpdateOffset(body_part, pos_offset, rot_offset);
-                    } else {
-                        logger_->Warn("Unable to update hand bone->raw offset, couldn't find device in feeder_devices_");
-                    }
-
+                    hooking_->UpdateOffset(body_part);
                     calculate_raw_pose_offset_next_skeleton_frame_[idx] = false;
-                    calculated_raw_pose_offset = true;
                 }
 
                 // Disable and skip hand device if we're using hand trackers to take-over controller tracking
@@ -707,10 +659,6 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
 
             device->UpdateStatus(TrackerStatus::OK);
             device->UpdatePose(orientation, tail_position, linear_velocity, angular_velocity);
-        }
-
-        if (calculated_raw_pose_offset) {
-            hooking_->TempDisableControllerTrackingFallback(false);
         }
 
         break;
