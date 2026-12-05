@@ -7,7 +7,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <thread>
 
 #include <linalg.h>
 #include <openvr_driver.h>
@@ -75,19 +74,15 @@ private:
             return { hand_pos, rot };
         }
     };
+    void ApplyPoseOverrideLocked(HandState& state, std::optional<Vec3> linear_velocity, std::optional<Vec3> angular_velocity);
 
     // Protects the below members.
     std::mutex mutex_;
     HandState left_state_, right_state_;
 
-    std::jthread worker_;
-
 #undef MAKE_HOOK
 
     std::shared_ptr<Logger> logger_;
-
-private:
-    void RunWorker(std::stop_token stop);
 
 public:
     /**
@@ -97,6 +92,11 @@ public:
      */
     Hooking(std::shared_ptr<Logger> logger, vr::IVRDriverContext* context) noexcept(false);
     ~Hooking();
+
+    /**
+     * @brief Run per-frame tasks, e.g. refreshing device indices of active controllers.
+     */
+    void RunFrame();
 
     bool ControllerTrackingFallbackEnabled() const {
         return controller_tracking_fallback_enabled_;
@@ -110,7 +110,7 @@ public:
     /**
      * @brief Update hand pose used for controller tracking fallback for @a body_part.
      */
-    void UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, Vec3 pos, Quat rot);
+    void UpdateHandPose(solarxr_protocol::datatypes::BodyPart body_part, Vec3 pos, Quat rot, std::optional<Vec3> linear_velocity, std::optional<Vec3> angular_velocity);
     /**
      * @brief Request to update hand bone to raw pose offset for @a body_part,
      *        using the latest device and bone poses submitted with @ref UpdateHandPose.
