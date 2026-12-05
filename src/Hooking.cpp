@@ -299,8 +299,6 @@ void Hooking::RunFrame() {
     if (!controller_tracking_fallback_enabled_.load(std::memory_order_relaxed))
         return;
 
-    std::lock_guard lock(mutex_);
-
     vr::TrackedDeviceIndex_t left_device_index = vr::k_unTrackedDeviceIndexInvalid;
     int32_t left_priority = std::numeric_limits<int32_t>::min();
     vr::TrackedDeviceIndex_t right_device_index = vr::k_unTrackedDeviceIndexInvalid;
@@ -345,6 +343,7 @@ void Hooking::RunFrame() {
         }
     }
 
+    std::lock_guard lock(mutex_);
     for (auto* state : { &left_state_, &right_state_ }) {
         const bool is_left = state == &left_state_;
         const vr::TrackedDeviceIndex_t new_device_index = is_left ? left_device_index : right_device_index;
