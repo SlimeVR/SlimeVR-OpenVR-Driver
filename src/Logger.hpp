@@ -80,6 +80,9 @@ public:
      */
     Logger(std::optional<std::string> log_file_name = std::nullopt, std::optional<std::string> prefix = std::nullopt);
 
+    LogLevel GetLogLevel() const {
+        return minimum_log_level_;
+    }
     void UpdateLogLevel();
 
 #define LOG_LEVEL_WRAPPER_BOILERPLATE(LEVEL)                             \

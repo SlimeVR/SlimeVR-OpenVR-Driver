@@ -19,21 +19,12 @@
 #include <simdjson.h>
 #include <solarxr_protocol/generated/all_generated.h>
 
+#include "CoordinateUtils.hpp"
+#include "Hooking.hpp"
 #include "Logger.hpp"
 #include "bridge/BridgeClient.hpp"
 
 namespace SlimeVRDriver {
-
-class UniverseTranslation {
-public:
-    // TODO: do we want to store this differently?
-    vr::HmdVector3_t translation;
-    float yaw;
-
-    static UniverseTranslation parse(simdjson::ondemand::object& obj);
-
-    void apply(vr::HmdVector3_t& pos, vr::HmdQuaternion_t& q);
-};
 
 typedef std::variant<std::monostate, std::string, int, float, bool> SettingsValue;
 
@@ -85,6 +76,10 @@ private:
     std::jthread pose_request_thread_;
     void RunPoseRequestThread(std::stop_token stop);
 
+    // Flags to tell hooking to re-calculate hand bone to raw pose offset
+    //! @todo Make this less ugly
+    bool calculate_raw_pose_offset_next_skeleton_frame_[2]{};
+
     uint64_t body_part_mask_ = 0;
     void OnBridgeMessage(const solarxr_protocol::data_feed::DataFeedMessageHeader* msg);
     void OnBridgeMessage(const solarxr_protocol::rpc::RpcMessageHeader* msg);
@@ -93,6 +88,7 @@ private:
 
     solarxr_protocol::datatypes::BodyPart GetRoleForDevice(vr::TrackedDeviceIndex_t index) const;
 
+    std::shared_ptr<Hooking> hooking_ = nullptr;
     std::shared_ptr<BridgeClient> bridge_ = nullptr;
     std::shared_ptr<Logger> logger_ = std::make_shared<Logger>("slimevr-openvr-driver.log");
 
@@ -113,11 +109,6 @@ private:
     // Server may send us BoneBatteryUpdate before we create a device, we store them in this map for later when adding devices.
     std::unordered_map<solarxr_protocol::datatypes::BodyPart, BatteryInfo> queued_bone_battery_{};
     std::array<DeviceData, vr::k_unMaxTrackedDeviceCount> feeder_devices_{};
-
-    vr::HmdQuaternion_t GetRotation(vr::HmdMatrix34_t& matrix);
-    vr::HmdVector3_t GetPosition(vr::HmdMatrix34_t& matrix);
-
-    bool sent_hmd_add_message_ = false;
 
     simdjson::ondemand::parser json_parser_;
     std::optional<std::filesystem::path> default_chap_path_ = std::nullopt;
