@@ -503,12 +503,15 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
         if (status == driver_protocol::HandshakeStatus::ACCEPTED) {
             flatbuffers::FlatBufferBuilder fbb(256);
 
+            // See accompanying server commit: https://github.com/SlimeVR/SlimeVR-Server/commit/8750da085582070a70eed18205ea17f1bd9ba9d3
+#if 0
             auto bone_routing_req = rpc::CreateBoneRoutingSettingsRequest(fbb);
             auto rpc_msg_header = rpc::CreateRpcMessageHeader(fbb, flatbuffers::nullopt, flatbuffers::nullopt, rpc::RpcMessage::BoneRoutingSettingsRequest, bone_routing_req.Union());
             auto msgs = fbb.CreateVector({ rpc_msg_header });
             auto bundle = CreateMessageBundle(fbb, 0, msgs, 0);
             fbb.Finish(bundle);
             bridge_->SendMessage(fbb);
+#endif
 
             driver_connection_active_.test_and_set();
             driver_connection_active_.notify_all();
