@@ -421,6 +421,11 @@ void VRDriver::RunFrame() {
             device->Update();
         }
     }
+
+    // Let hooking run per-frame tasks
+    if (hooking_) {
+        hooking_->RunFrame();
+    }
 }
 
 void VRDriver::OnBridgeMessage(const data_feed::DataFeedMessageHeader*) {
@@ -617,13 +622,20 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
                 continue;
 
             auto device = GetDevice(body_part);
-            const datatypes::math::Quat* orientation = bone->orientation();
-            const datatypes::math::Vec3f* tail_position = bone->tail_position();
-            const datatypes::math::Vec3f* linear_velocity = bone->linear_velocity();
-            const datatypes::math::Vec3f* angular_velocity = bone->angular_velocity();
+            const datatypes::math::Quat* orientation_fbs = bone->orientation();
+            const datatypes::math::Vec3f* tail_position_fbs = bone->tail_position();
+            const datatypes::math::Vec3f* linear_velocity_fbs = bone->linear_velocity();
+            const datatypes::math::Vec3f* angular_velocity_fbs = bone->angular_velocity();
 
             if (hooking_ && (body_part == BodyPart::LEFT_HAND || body_part == BodyPart::RIGHT_HAND)) {
-                hooking_->UpdateHandPose(body_part, *tail_position, *orientation);
+                std::optional<linalg::aliases::double3> linear_velocity;
+                if (linear_velocity_fbs)
+                    linear_velocity.emplace(*linear_velocity_fbs);
+                std::optional<linalg::aliases::double3> angular_velocity;
+                if (angular_velocity_fbs)
+                    linear_velocity.emplace(*angular_velocity_fbs);
+
+                hooking_->UpdateHandPose(body_part, *tail_position_fbs, *orientation_fbs, linear_velocity, angular_velocity);
 
                 const size_t idx = body_part == BodyPart::LEFT_HAND ? 0 : 1;
                 // Notify hooking of the new hand bone to raw pose offset
@@ -659,7 +671,7 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
             }
 
             device->UpdateStatus(TrackerStatus::OK);
-            device->UpdatePose(orientation, tail_position, linear_velocity, angular_velocity);
+            device->UpdatePose(orientation_fbs, tail_position_fbs, linear_velocity_fbs, angular_velocity_fbs);
         }
 
         break;
