@@ -1,6 +1,6 @@
 {
     "driver_slimevr": {
-        "trackerModel": "{slimevr}/rendermodels/nighty_tracker"
+        "trackerModel": "{slimevr}/rendermodels/nighty_tracker",
         "emulateVives": false
     }
 }
