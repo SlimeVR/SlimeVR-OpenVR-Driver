@@ -51,9 +51,16 @@ jobs:
         CACHE_KEY_PREFIX="${{ matrix.os }}"
 
         if [[ ("$GITHUB_EVENT_NAME" == "push" || "$GITHUB_EVENT_NAME" == "workflow_dispatch") && "$GITHUB_REF" == refs/heads/* ]]; then
+          # push to a branch on this repo
           SAVE_CCACHE=true
           CACHE_KEY_PREFIX="$CACHE_KEY_PREFIX-${GITHUB_REF#refs/heads/}"
-        else # pull request
+        elif [[ "$GITHUB_EVENT_NAME" == "pull_request" && "${{ github.event.pull_request.head.repo.full_name }}" == "${{ github.repository }}" ]]; then
+          # pull request from branch in this repo
+          PULL_REQUEST_BRANCH_NAME="${{ github.event.pull_request.head.ref }}"
+          PULL_REQUEST_BRANCH_NAME="${PULL_REQUEST_BRANCH_NAME#refs/heads/}"
+          CACHE_KEY_PREFIX="$CACHE_KEY_PREFIX-$PULL_REQUEST_BRANCH_NAME"
+        else
+          # external pull request
           CACHE_KEY_PREFIX="$CACHE_KEY_PREFIX-$GITHUB_BASE_REF"
         fi
 
