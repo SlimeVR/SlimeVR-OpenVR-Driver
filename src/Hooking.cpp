@@ -172,7 +172,11 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
         if (unWhichDevice == 1 || unWhichDevice == 2) {
             instance_->logger_->Trace("[Hooking] Tampering with pose of device {}", unWhichDevice);
             auto& pose_mut = const_cast<vr::DriverPose_t&>(newPose);
-            pose_mut.qWorldFromDriverRotation = linalg::qmul(linalg::rotation_quat({ 1.0, 0.0, 0.0 }, (35.0 * std::numbers::pi) / 180.0), Quat(newPose.qWorldFromDriverRotation));
+
+            auto q = linalg::rotation_quat({ 0.33, 0.33, 0.34 }, (35.0 * std::numbers::pi) / 180.0);
+            pose_mut.qDriverFromHeadRotation = linalg::normalize(linalg::qmul(Quat(newPose.qWorldFromDriverRotation), q));
+            pose_mut.vecDriverFromHeadTranslation[1] += 0.1;
+            pose_mut.qWorldFromDriverRotation = linalg::normalize(linalg::qmul(Quat(newPose.qWorldFromDriverRotation), q));
             pose_mut.vecWorldFromDriverTranslation[1] += 0.1;
         }
     }
@@ -222,14 +226,23 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
         if (state) {
             std::optional<Pose> pose;
             if (newPose.deviceIsConnected && newPose.poseIsValid && newPose.result == vr::TrackingResult_Running_OK) {
-                auto head_rotation = Quat(newPose.qRotation);
-                auto driver_rotation = linalg::qmul(head_rotation, Quat(newPose.qDriverFromHeadRotation));
-                //! @todo Apply driver->world rotation correctly. I haven't figured out how SteamVR applies it yet.
-                // auto world_rotation = linalg::qmul(driver_rotation, Quat(newPose.qWorldFromDriverRotation));
-                auto world_rotation = driver_rotation;
+                Vec3 head_position(newPose.vecPosition);
+                Quat head_rotation(newPose.qRotation);
 
-                auto world_position = Vec3(newPose.vecPosition) + linalg::qrot(head_rotation, Vec3(newPose.vecDriverFromHeadTranslation))
-                    + Vec3(newPose.vecWorldFromDriverTranslation); //! @todo not correct with newPose.qWorldFromDriverRotation != IDENTITY
+                Vec3 head_to_driver_translation(newPose.vecDriverFromHeadTranslation);
+                Quat head_to_driver_rotation(newPose.qDriverFromHeadRotation);
+
+                Vec3 driver_to_world_translation(newPose.vecWorldFromDriverTranslation);
+                Quat driver_to_world_rotation(newPose.qWorldFromDriverRotation);
+
+                // Apply head->driver transform.
+                auto driver_position = linalg::qrot(head_rotation, head_to_driver_translation) + head_position;
+                auto driver_rotation = linalg::qmul(head_rotation, head_to_driver_rotation);
+
+                // Apply driver->world transform.
+                auto world_position = linalg::qrot(driver_to_world_rotation, driver_position) + driver_to_world_translation;
+                auto world_rotation = linalg::qmul(driver_to_world_rotation, driver_rotation);
+
                 if (auto universe = SlimeVRDriver::GetDriver()->GetCurrentUniverse()) {
                     //! @todo Reduce amount of conversions?
                     vr::HmdQuaternion_t q = world_rotation;
