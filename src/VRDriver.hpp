@@ -25,8 +25,6 @@
 
 namespace SlimeVRDriver {
 
-typedef std::variant<std::monostate, std::string, int, float, bool> SettingsValue;
-
 struct DeviceData {
     bool blacklisted{ false };
 
@@ -60,7 +58,6 @@ public:
     const std::vector<vr::VREvent_t>& GetOpenVREvents();
     std::chrono::milliseconds GetLastFrameTime();
     bool AddDevice(std::shared_ptr<IVRDevice> device);
-    SettingsValue GetSettingsValue(std::string key);
 
     std::optional<UniverseTranslation> GetCurrentUniverse();
 
@@ -98,7 +95,6 @@ private:
 
     std::chrono::milliseconds frame_timing_ = std::chrono::milliseconds(16);
     std::chrono::steady_clock::time_point last_frame_time_ = std::chrono::steady_clock::now();
-    std::string settings_key_ = "driver_slimevr";
 
     // Server may send us BoneBatteryUpdate before we create a device, we store them in this map for later when adding devices.
     std::unordered_map<solarxr_protocol::datatypes::BodyPart, BatteryInfo> queued_bone_battery_{};
