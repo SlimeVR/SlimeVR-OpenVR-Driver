@@ -105,7 +105,7 @@ void Hooking::HandState::ApplyPoseOverride(std::optional<Vec3> linear_velocity, 
             const double deadzone_m_sq = deadzone_m * deadzone_m;
             const double range_m = instance_->takeover_interpolation_range_meters_.load(std::memory_order_relaxed);
             const double range_m_sq = range_m * range_m;
-            const double diff_m_sq = abs(linalg::length2(pose.pos - last_device_pose_->pos));
+            const double diff_m_sq = std::abs(linalg::length2(pose.pos - last_device_pose_->pos));
             if (diff_m_sq < range_m_sq) {
                 const double t = diff_m_sq / range_m_sq;
 
@@ -262,7 +262,7 @@ void Hooking::IVRServerDriverHost_TrackedDevicePoseUpdated(vr::IVRServerDriverHo
                 // Otherwise, if the pose is valid, check if it diverges from the hand bone by a lot.
                 if (!should_takeover) {
                     // pose is guaranteed to be valid
-                    diff_m_sq = abs(linalg::length2(hand_pose.pos - pose->pos));
+                    diff_m_sq = std::abs(linalg::length2(hand_pose.pos - pose->pos));
                     should_takeover = diff_m_sq > (deadzone_m * deadzone_m);
                 }
 
