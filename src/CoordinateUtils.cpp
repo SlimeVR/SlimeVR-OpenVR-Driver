@@ -2,8 +2,6 @@
 // SPDX-FileCopyrightText: (c) 2026 Eiren Rain and SlimeVR Contributors
 #include "CoordinateUtils.hpp"
 
-#include <cmath>
-
 #include <nlohmann/json.hpp>
 
 void UniverseTranslation::Apply(vr::HmdVector3_t& pos, vr::HmdQuaternion_t& q) {

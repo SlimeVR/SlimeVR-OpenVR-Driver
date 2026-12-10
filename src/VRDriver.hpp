@@ -104,9 +104,6 @@ private:
     std::unordered_map<solarxr_protocol::datatypes::BodyPart, BatteryInfo> queued_bone_battery_{};
     std::array<DeviceData, vr::k_unMaxTrackedDeviceCount> feeder_devices_{};
 
-    vr::HmdQuaternion_t GetRotation(vr::HmdMatrix34_t& matrix);
-    vr::HmdVector3_t GetPosition(vr::HmdMatrix34_t& matrix);
-
     std::optional<std::filesystem::path> default_chap_path_ = std::nullopt;
     // std::map<int, UniverseTranslation> universes;
 
