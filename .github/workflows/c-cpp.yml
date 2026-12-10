@@ -47,7 +47,19 @@ jobs:
       id: gen-cache-key
       shell: bash
       run: |
-        echo "cache-key=${{ matrix.os }}-${{ hashFiles('submodule-hashes.txt') }}-${{ hashFiles('CMakeLists.txt') }}" >> $GITHUB_OUTPUT
+        SAVE_CCACHE=false
+        CACHE_KEY_PREFIX="${{ matrix.os }}"
+
+        if [[ ("$GITHUB_EVENT_NAME" == "push" || "$GITHUB_EVENT_NAME" == "workflow_dispatch") && "$GITHUB_REF" == refs/heads/* ]]; then
+          SAVE_CCACHE=true
+          CACHE_KEY_PREFIX="$CACHE_KEY_PREFIX-${GITHUB_REF#refs/heads/}"
+        else # pull request
+          CACHE_KEY_PREFIX="$CACHE_KEY_PREFIX-$GITHUB_BASE_REF"
+        fi
+
+        echo "save-ccache=$SAVE_CCACHE" >> $GITHUB_OUTPUT
+        echo "cache-key-prefix=$CACHE_KEY_PREFIX" >> $GITHUB_OUTPUT
+        echo "cache-key=$CACHE_KEY_PREFIX-${{ hashFiles('submodule-hashes.txt') }}-${{ hashFiles('CMakeLists.txt') }}" >> $GITHUB_OUTPUT
 
     - name: Set up CPM cache
       id: setup-cpm-cache
@@ -56,7 +68,7 @@ jobs:
         path: ~/cpm-cache
         key: cpm-${{ steps.gen-cache-key.outputs.cache-key }}
         restore-keys: |
-          cpm-${{ matrix.os }}-
+          cpm-${{ steps.gen-cache-key.outputs.cache-key-prefix }}
 
     - name: Set up sccache
       uses: hendrikmuhs/ccache-action@v1.2
@@ -65,8 +77,9 @@ jobs:
         key: ${{ steps.gen-cache-key.outputs.cache-key }}
         variant: sccache
         append-timestamp: false
+        save: ${{ steps.gen-cache-key.outputs.save-ccache }}
         restore-keys: |
-          ${{ matrix.os }}-
+          ${{ steps.gen-cache-key.outputs.cache-key-prefix }}
 
     - if: matrix.os == 'windows-2025'
       name: Configure and build on Windows
