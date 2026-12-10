@@ -83,7 +83,6 @@ jobs:
       with:
         key: ${{ steps.gen-cache-key.outputs.cache-key }}
         variant: sccache
-        append-timestamp: false
         save: ${{ steps.gen-cache-key.outputs.save-ccache }}
         restore-keys: |
           ${{ steps.gen-cache-key.outputs.cache-key-prefix }}
