@@ -49,7 +49,7 @@ endif()
 
 include(cmake/CPM.cmake)
 
-CPMAddPackage(URI "gh:simdjson/simdjson@4.6.4")
+CPMAddPackage(URI "gh:nlohmann/json@3.12.0")
 if (SLIMEVR_BUILD_TESTS)
     CPMAddPackage(URI "gh:catchorg/Catch2@3.15.0")
 endif()
@@ -79,7 +79,7 @@ set(DEPS_INCLUDES
     "${CMAKE_CURRENT_SOURCE_DIR}/libraries/linalg"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/"
 )
-set(DEPS_LIBS simdjson::simdjson)
+set(DEPS_LIBS nlohmann_json::nlohmann_json)
 
 configure_file(src/Consts.hpp.in src/Consts.hpp @ONLY)
 

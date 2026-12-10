@@ -10,7 +10,7 @@
 
 #include <utility>
 
-#include <simdjson.h>
+#include <nlohmann/json.hpp>
 #include <solarxr_protocol/generated/all_generated.h>
 
 using namespace solarxr_protocol;
@@ -28,12 +28,12 @@ vr::EVRInitError VRDriver::Init(vr::IVRDriverContext* pDriverContext) {
     logger_->Info("version " GIT_DESC);
 
     try {
-        auto config_path = Paths::GetOpenVRConfigPath().string();
-        logger_->Info("Found OpenVR config at {}", config_path);
+        auto openvr_config_path = Paths::GetOpenVRConfigPath().string();
+        logger_->Info("Found OpenVR config at {}", openvr_config_path);
 
-        auto json = simdjson::padded_string::load(config_path).value();
-        simdjson::ondemand::document doc = json_parser_.iterate(json);
-        auto path = std::filesystem::path(doc.get_object()["config"].at(0).get_string().value()) / "chaperone_info.vrchap";
+        std::ifstream file(openvr_config_path);
+        auto openvr_config = nlohmann::json::parse(file);
+        auto path = std::filesystem::path(openvr_config.at("config").at(0)) / "chaperone_info.vrchap";
 
         std::error_code ec; // so exists doesn't throw
         if (std::filesystem::exists(path, ec)) {
@@ -42,8 +42,8 @@ vr::EVRInitError VRDriver::Init(vr::IVRDriverContext* pDriverContext) {
         } else {
             logger_->Error("Couldn't find chaperone info file");
         }
-    } catch (simdjson::simdjson_error& e) {
-        logger_->Error("Error getting OpenVR config path: {}", e.what());
+    } catch (std::exception& e) {
+        logger_->Error("Error finding chaperone info file: {}", e.what());
     }
 
     bridge_ = std::make_shared<BridgeClient>(
@@ -280,7 +280,7 @@ void VRDriver::RunPoseRequestThread(std::stop_token stop) {
                 vr::HmdVector3_t pos = GetPosition(pose.mDeviceToAbsoluteTracking);
 
                 if (current_universe_.has_value()) {
-                    current_universe_->second.apply(pos, q);
+                    current_universe_->second.Apply(pos, q);
                 }
 
                 math::Quat quat_fbs(q.x, q.y, q.z, q.w);
@@ -749,67 +749,18 @@ vr::HmdVector3_t VRDriver::GetPosition(vr::HmdMatrix34_t& matrix) {
     return vector;
 }
 
-UniverseTranslation UniverseTranslation::parse(simdjson::ondemand::object& obj) {
-    UniverseTranslation res;
-    int iii = 0;
-    for (auto component : obj["translation"]) {
-        if (iii > 2) {
-            break; // TODO: 4 components in a translation vector? should this be an error?
-        }
-        res.translation.v[iii] = static_cast<float>(component.get_double());
-        iii += 1;
-    }
-    res.yaw = static_cast<float>(obj["yaw"].get_double());
-
-    return res;
-}
-void UniverseTranslation::apply(vr::HmdVector3_t& pos, vr::HmdQuaternion_t& q) {
-    pos.v[0] += translation.v[0];
-    pos.v[1] += translation.v[1];
-    pos.v[2] += translation.v[2];
-
-    // rotate by quaternion w = cos(-trans.yaw / 2), x = 0, y = sin(-trans.yaw / 2), z = 0
-    auto tmp_w = cos(-yaw / 2);
-    auto tmp_y = sin(-yaw / 2);
-    auto new_w = tmp_w * q.w - tmp_y * q.y;
-    auto new_x = tmp_w * q.x + tmp_y * q.z;
-    auto new_y = tmp_w * q.y + tmp_y * q.w;
-    auto new_z = tmp_w * q.z - tmp_y * q.x;
-
-    q.w = new_w;
-    q.x = new_x;
-    q.y = new_y;
-    q.z = new_z;
-
-    // rotate point on the xz plane by -trans.yaw radians
-    // this is equivilant to the quaternion multiplication, after applying the double angle formula.
-    float tmp_sin = sin(-yaw);
-    float tmp_cos = cos(-yaw);
-    auto pos_x = pos.v[0] * tmp_cos + pos.v[2] * tmp_sin;
-    auto pos_z = pos.v[0] * -tmp_sin + pos.v[2] * tmp_cos;
-
-    pos.v[0] = pos_x;
-    pos.v[2] = pos_z;
-}
-
-std::optional<UniverseTranslation> VRDriver::SearchUniverse(const simdjson::padded_string& json, uint64_t target) {
-    simdjson::ondemand::document doc = json_parser_.iterate(json);
-
-    for (simdjson::ondemand::object uni : doc["universes"]) {
-        // TODO: universeID comes after the translation, would it be faster to unconditionally parse the translation?
-        auto elem = uni["universeID"];
-        uint64_t parsed_universe;
-
-        auto is_integer = elem.is_integer();
-        if (!is_integer.error() && is_integer.value_unsafe()) {
-            parsed_universe = elem.get_uint64();
+std::optional<UniverseTranslation> VRDriver::SearchUniverse(nlohmann::json&& json, uint64_t target) {
+    for (auto uni : json.at("universes")) {
+        auto id_elem = uni.at("universeID");
+        uint64_t id;
+        if (id_elem.is_number_integer()) {
+            id = id_elem.get<uint64_t>();
         } else {
-            parsed_universe = elem.get_uint64_in_string();
+            id = std::stoll(id_elem.get_ref<const std::string&>());
         }
 
-        if (parsed_universe == target) {
-            auto standing_uni = uni["standing"].get_object();
-            return UniverseTranslation::parse(standing_uni.value());
+        if (id == target) {
+            return uni.at("standing").get<UniverseTranslation>();
         }
     }
 
@@ -821,11 +772,11 @@ std::optional<UniverseTranslation> VRDriver::SearchUniverses(uint64_t target) {
     auto driver_chap_json = vr::VRProperties()->GetStringProperty(hmd_prop_container, vr::Prop_DriverProvidedChaperoneJson_String);
     if (driver_chap_json != "") {
         try {
-            auto driver_res = SearchUniverse(driver_chap_json, target);
+            auto driver_res = SearchUniverse(nlohmann::json::parse(driver_chap_json), target);
             if (driver_res.has_value()) {
                 return driver_res.value();
             }
-        } catch (simdjson::simdjson_error& e) {
+        } catch (std::exception& e) {
             logger_->Error("Error loading driver-provided chaperone JSON: {}", e.what());
         }
     }
@@ -833,11 +784,12 @@ std::optional<UniverseTranslation> VRDriver::SearchUniverses(uint64_t target) {
     auto driver_chap_path = vr::VRProperties()->GetStringProperty(hmd_prop_container, vr::Prop_DriverProvidedChaperonePath_String);
     if (driver_chap_path != "") {
         try {
-            auto driver_res = SearchUniverse(simdjson::padded_string::load(driver_chap_path).take_value(), target);
+            std::ifstream f(driver_chap_path);
+            auto driver_res = SearchUniverse(nlohmann::json::parse(driver_chap_path), target);
             if (driver_res.has_value()) {
                 return driver_res.value();
             }
-        } catch (simdjson::simdjson_error& e) {
+        } catch (std::exception& e) {
             logger_->Error("Error loading chaperone from driver-provided path {}: {}", driver_chap_path, e.what());
         }
     }
@@ -845,8 +797,9 @@ std::optional<UniverseTranslation> VRDriver::SearchUniverses(uint64_t target) {
     std::error_code ec; // so exists doesn't throw
     if (default_chap_path_.has_value() && std::filesystem::exists(default_chap_path_.value(), ec)) {
         try {
-            return SearchUniverse(simdjson::padded_string::load(default_chap_path_.value().string()).take_value(), target);
-        } catch (simdjson::simdjson_error& e) {
+            std::ifstream f(default_chap_path_.value());
+            return SearchUniverse(nlohmann::json::parse(f), target);
+        } catch (std::exception& e) {
             logger_->Error("Error loading chaperone from default path: {}", e.what());
         }
     }

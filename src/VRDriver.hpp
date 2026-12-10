@@ -16,24 +16,14 @@
 
 #include <IVRDevice.hpp>
 
-#include <simdjson.h>
+#include <nlohmann/json_fwd.hpp>
 #include <solarxr_protocol/generated/all_generated.h>
 
+#include "CoordinateUtils.hpp"
 #include "Logger.hpp"
 #include "bridge/BridgeClient.hpp"
 
 namespace SlimeVRDriver {
-
-class UniverseTranslation {
-public:
-    // TODO: do we want to store this differently?
-    vr::HmdVector3_t translation;
-    float yaw;
-
-    static UniverseTranslation parse(simdjson::ondemand::object& obj);
-
-    void apply(vr::HmdVector3_t& pos, vr::HmdQuaternion_t& q);
-};
 
 typedef std::variant<std::monostate, std::string, int, float, bool> SettingsValue;
 
@@ -119,13 +109,12 @@ private:
 
     bool sent_hmd_add_message_ = false;
 
-    simdjson::ondemand::parser json_parser_;
     std::optional<std::filesystem::path> default_chap_path_ = std::nullopt;
     // std::map<int, UniverseTranslation> universes;
 
     vr::ETrackedPropertyError last_universe_error_;
     std::optional<std::pair<uint64_t, UniverseTranslation>> current_universe_ = std::nullopt;
-    std::optional<UniverseTranslation> SearchUniverse(const simdjson::padded_string& json, uint64_t target);
+    std::optional<UniverseTranslation> SearchUniverse(nlohmann::json&& json, uint64_t target);
     std::optional<UniverseTranslation> SearchUniverses(uint64_t target);
 };
 
