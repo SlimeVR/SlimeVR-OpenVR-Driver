@@ -33,7 +33,7 @@ vr::EVRInitError VRDriver::Init(vr::IVRDriverContext* pDriverContext) {
 
         std::ifstream file(openvr_config_path);
         auto openvr_config = nlohmann::json::parse(file);
-        auto path = std::filesystem::path(openvr_config.at("config").at(0)) / "chaperone_info.vrchap";
+        auto path = std::filesystem::path(openvr_config.at("config").at(0).get_ref<const std::string&>()) / "chaperone_info.vrchap";
 
         std::error_code ec; // so exists doesn't throw
         if (std::filesystem::exists(path, ec)) {
