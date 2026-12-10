@@ -107,8 +107,6 @@ private:
     vr::HmdQuaternion_t GetRotation(vr::HmdMatrix34_t& matrix);
     vr::HmdVector3_t GetPosition(vr::HmdMatrix34_t& matrix);
 
-    bool sent_hmd_add_message_ = false;
-
     std::optional<std::filesystem::path> default_chap_path_ = std::nullopt;
     // std::map<int, UniverseTranslation> universes;
 
