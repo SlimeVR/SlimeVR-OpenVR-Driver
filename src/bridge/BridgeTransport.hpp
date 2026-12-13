@@ -30,6 +30,9 @@
 
 #include "Logger.hpp"
 
+//! Name of socket used for IPC.
+#define SLIMEVR_RPC_SOCKET_NAME "SlimeVRRpc"
+
 /**
  * @brief Passes messages between SlimeVR Server and SteamVR Driver using Unix sockets.
  *

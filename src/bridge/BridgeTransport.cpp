@@ -16,8 +16,6 @@
 using namespace std::chrono_literals;
 namespace fs = std::filesystem;
 
-#define SOCKET_NAME "SlimeVRRpc"
-
 void BridgeTransport::Stop() {
     if (!thread_.joinable() && !reconnect_thread_.joinable())
         return;
@@ -37,14 +35,14 @@ fs::path BridgeTransport::GetSocketPath() {
     std::vector<fs::path> paths = {};
 
     if (const char* dir_override = std::getenv("SLIMEVR_SOCKET_DIR")) {
-        paths.push_back(fs::path(dir_override) / SOCKET_NAME);
+        paths.push_back(fs::path(dir_override) / SLIMEVR_RPC_SOCKET_NAME);
     }
 
 #ifndef _WIN32
     if (const char* xdg_runtime = std::getenv("XDG_RUNTIME_DIR")) {
-        paths.push_back(fs::path(xdg_runtime) / SOCKET_NAME);
+        paths.push_back(fs::path(xdg_runtime) / SLIMEVR_RPC_SOCKET_NAME);
     }
-    paths.push_back(Paths::GetDataPath() / SOCKET_NAME);
+    paths.push_back(Paths::GetDataPath() / SLIMEVR_RPC_SOCKET_NAME);
 #endif
 
     std::error_code ec;
@@ -58,7 +56,7 @@ fs::path BridgeTransport::GetSocketPath() {
         }
     }
 
-    return Paths::GetTempPath() / SOCKET_NAME;
+    return Paths::GetTempPath() / SLIMEVR_RPC_SOCKET_NAME;
 }
 
 void BridgeTransport::OnRecv(std::span<uint8_t> event) {
