@@ -73,7 +73,7 @@ void BridgeTransport::OnRecv(std::span<uint8_t> event) {
     }
     if (auto rpc_msgs = bundle->rpc_msgs()) {
         for (auto msg : *rpc_msgs) {
-            logger_->Info("Got message RpcMessage::{}", EnumNameRpcMessage(msg->message_type()));
+            logger_->Debug("Got message RpcMessage::{}", EnumNameRpcMessage(msg->message_type()));
             message_callback_(msg);
         }
     }
