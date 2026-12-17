@@ -29,6 +29,7 @@ TEST_CASE("IO with a mock server", "[Bridge]") {
                            [&](const solarxr_protocol::rpc::RpcMessageHeader*) { invalid_messages++; },
                            [&](const solarxr_protocol::driver_protocol::DriverMessageHeader* msg) {
                                using namespace solarxr_protocol::driver_protocol;
+                               using flatbuffers::nullopt;
 
                                DriverMessage type = msg->message_type();
                                switch (type) {
@@ -37,7 +38,7 @@ TEST_CASE("IO with a mock server", "[Bridge]") {
 
                                    flatbuffers::FlatBufferBuilder fbb;
                                    auto handshake_response_msg = CreateHandshakeResponse(fbb, HandshakeStatus::ACCEPTED);
-                                   auto msg_header = CreateDriverMessageHeader(fbb, 0, msg->tx_id(), DriverMessage::HandshakeResponse, handshake_response_msg.Union());
+                                   auto msg_header = CreateDriverMessageHeader(fbb, nullopt, msg->tx_id(), DriverMessage::HandshakeResponse, handshake_response_msg.Union());
                                    auto bundle = solarxr_protocol::CreateMessageBundle(fbb, 0, 0, fbb.CreateVector({ msg_header }));
                                    fbb.Finish(bundle);
                                    server_mock->SendMessage(fbb);
@@ -60,7 +61,7 @@ TEST_CASE("IO with a mock server", "[Bridge]") {
                                    auto add_tracker_resp_msg = CreateAddTrackerResponse(fbb,
                                                                                         body_part == BodyPart::HEAD ? AddTrackerStatus::CREATED : AddTrackerStatus::ERROR,
                                                                                         body_part == BodyPart::HEAD ? hmd_id : 0);
-                                   auto msg_header = CreateDriverMessageHeader(fbb, 0, msg->tx_id(), DriverMessage::AddTrackerResponse, add_tracker_resp_msg.Union());
+                                   auto msg_header = CreateDriverMessageHeader(fbb, nullopt, msg->tx_id(), DriverMessage::AddTrackerResponse, add_tracker_resp_msg.Union());
                                    auto bundle = solarxr_protocol::CreateMessageBundle(fbb, 0, 0, fbb.CreateVector({ msg_header }));
                                    fbb.Finish(bundle);
                                    server_mock->SendMessage(fbb);
@@ -88,7 +89,7 @@ TEST_CASE("IO with a mock server", "[Bridge]") {
                                    auto bone = CreateBone(fbb, BodyPart::UPPER_CHEST, 1.f, &rot, &rot, &pos, &pos);
                                    auto bones = fbb.CreateVector({ bone });
                                    auto skeleton_update_msg = CreateSkeletonUpdate(fbb, bones);
-                                   auto msg_header = CreateDriverMessageHeader(fbb, 0, 0, DriverMessage::SkeletonUpdate, skeleton_update_msg.Union());
+                                   auto msg_header = CreateDriverMessageHeader(fbb, nullopt, nullopt, DriverMessage::SkeletonUpdate, skeleton_update_msg.Union());
                                    auto bundle = solarxr_protocol::CreateMessageBundle(fbb, 0, 0, fbb.CreateVector({ msg_header }));
                                    fbb.Finish(bundle);
                                    server_mock->SendMessage(fbb);
@@ -106,11 +107,12 @@ TEST_CASE("IO with a mock server", "[Bridge]") {
         },
         [&] {
             using namespace solarxr_protocol::driver_protocol;
+            using flatbuffers::nullopt;
             logger->Info("Sending HandshakeAvailable");
 
             flatbuffers::FlatBufferBuilder fbb;
             auto handshake_available_msg = CreateHandshakeAvailable(fbb);
-            auto msg_header = CreateDriverMessageHeader(fbb, 0, 0, DriverMessage::HandshakeAvailable, handshake_available_msg.Union());
+            auto msg_header = CreateDriverMessageHeader(fbb, nullopt, nullopt, DriverMessage::HandshakeAvailable, handshake_available_msg.Union());
             auto bundle = solarxr_protocol::CreateMessageBundle(fbb, 0, 0, fbb.CreateVector({ msg_header }));
             fbb.Finish(bundle);
             server_mock->SendMessage(fbb);

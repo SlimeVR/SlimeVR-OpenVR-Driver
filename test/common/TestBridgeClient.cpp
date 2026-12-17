@@ -37,13 +37,14 @@ void TestBridgeClient() {
                            [&](const solarxr_protocol::driver_protocol::DriverMessageHeader* msg) {
                                using namespace solarxr_protocol::driver_protocol;
                                using namespace solarxr_protocol::datatypes;
+                               using flatbuffers::nullopt;
 
                                DriverMessage type = msg->message_type();
                                switch (type) {
                                case DriverMessage::HandshakeAvailable: {
                                    flatbuffers::FlatBufferBuilder fbb;
                                    auto handshake = CreateHandshakeRequest(fbb, fbb.CreateString("TestClient"), CreateBoneMask(fbb, true, false, false, true, false, true, true, true));
-                                   auto msg_header = CreateDriverMessageHeader(fbb, 0, 0, DriverMessage::HandshakeRequest, handshake.Union());
+                                   auto msg_header = CreateDriverMessageHeader(fbb, nullopt, nullopt, DriverMessage::HandshakeRequest, handshake.Union());
                                    auto bundle = solarxr_protocol::CreateMessageBundle(fbb, 0, 0, fbb.CreateVector({ msg_header }));
                                    fbb.Finish(bundle);
                                    bridge->SendMessage(fbb);
@@ -55,7 +56,7 @@ void TestBridgeClient() {
 
                                    flatbuffers::FlatBufferBuilder fbb;
                                    auto add_tracker_msg = CreateAddTrackerRequest(fbb, fbb.CreateString("HMD"), fbb.CreateString("HMD"), 0, BodyPart::HEAD);
-                                   auto msg_header = CreateDriverMessageHeader(fbb, tx_id, 0, DriverMessage::AddTrackerRequest, add_tracker_msg.Union());
+                                   auto msg_header = CreateDriverMessageHeader(fbb, tx_id, nullopt, DriverMessage::AddTrackerRequest, add_tracker_msg.Union());
                                    auto bundle = solarxr_protocol::CreateMessageBundle(fbb, 0, 0, fbb.CreateVector({ msg_header }));
                                    fbb.Finish(bundle);
                                    bridge->SendMessage(fbb);
@@ -71,7 +72,7 @@ void TestBridgeClient() {
                                        uint16_t id = resp->tracker_id();
                                        flatbuffers::FlatBufferBuilder fbb;
                                        auto status_update = CreateUpdateTrackerStatus(fbb, id, TrackerStatus::OK);
-                                       auto msg_header = CreateDriverMessageHeader(fbb, 0, 0, DriverMessage::UpdateTrackerStatus, status_update.Union());
+                                       auto msg_header = CreateDriverMessageHeader(fbb, nullopt, nullopt, DriverMessage::UpdateTrackerStatus, status_update.Union());
                                        auto bundle = solarxr_protocol::CreateMessageBundle(fbb, 0, 0, fbb.CreateVector({ msg_header }));
                                        fbb.Finish(bundle);
                                        bridge->SendMessage(fbb);
@@ -124,17 +125,20 @@ void TestBridgeClient() {
         return;
     }
 
+    logger->Info("Waiting for HMD ack");
     hmd_id.wait(0);
+    logger->Info("HMD tracker ack");
 
     flatbuffers::FlatBufferBuilder fbb;
     for (int i = 0; i < 50; i++) {
         using namespace solarxr_protocol;
         using namespace solarxr_protocol::driver_protocol;
+        using flatbuffers::nullopt;
 
         datatypes::math::Quat rot(0.f, 0.f, 0.f, 1.f);
         datatypes::math::Vec3f pos(0.f, 0.f, 0.f);
         auto update_pos_msg = driver_protocol::CreateUpdateTrackerPosition(fbb, hmd_id, &rot, &pos);
-        auto msg_header = CreateDriverMessageHeader(fbb, 0, 0, DriverMessage::UpdateTrackerPosition, update_pos_msg.Union());
+        auto msg_header = CreateDriverMessageHeader(fbb, nullopt, nullopt, DriverMessage::UpdateTrackerPosition, update_pos_msg.Union());
         auto bundle = solarxr_protocol::CreateMessageBundle(fbb, 0, 0, fbb.CreateVector({ msg_header }));
         fbb.Finish(bundle);
 
