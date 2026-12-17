@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -73,6 +74,8 @@ private:
     void RunPoseRequestThread(std::stop_token stop);
 
     uint64_t body_part_mask_ = 0;
+    static constexpr auto BODY_PART_MASK_WIDTH = std::numeric_limits<decltype(body_part_mask_)>::digits;
+
     void OnBridgeMessage(const solarxr_protocol::data_feed::DataFeedMessageHeader* msg);
     void OnBridgeMessage(const solarxr_protocol::rpc::RpcMessageHeader* msg);
     void OnBridgeMessage(const solarxr_protocol::driver_protocol::DriverMessageHeader* msg);

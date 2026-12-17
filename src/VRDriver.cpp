@@ -426,6 +426,15 @@ void VRDriver::OnBridgeMessage(const rpc::RpcMessageHeader* msg) {
 
         for (auto route : *routes) {
             datatypes::BodyPart body_part = route->bone();
+            if (flatbuffers::IsOutRange(body_part, BodyPart::MIN, BodyPart::MAX) || std::to_underlying(body_part) >= BODY_PART_MASK_WIDTH) {
+                // Technically we don't need to do this for out-of-range values, but better to be safe than sorry.
+                // BodyParts with a numerical representation higher than the width of body_part_mask_ will
+                // cause issues with the bitwise operations we perform for body_part_mask_, since they will be
+                // shifted left greater than the width of a 64-bit integer
+                logger_->Warn("Ignoring out-of-range body part {}", std::to_underlying(body_part));
+                continue;
+            }
+
             auto device = GetDevice(body_part);
 
             auto outputs = route->outputs();
@@ -552,8 +561,14 @@ void VRDriver::OnBridgeMessage(const driver_protocol::DriverMessageHeader* msg) 
         auto bones = update->bones();
         for (auto bone : *bones) {
             auto body_part = bone->body_part();
-            if (body_part == BodyPart::NONE || body_part == BodyPart::HEAD)
+            if (body_part == BodyPart::NONE || body_part == BodyPart::HEAD
+                || flatbuffers::IsOutRange(body_part, BodyPart::MIN, BodyPart::MAX)
+                || std::to_underlying(body_part) >= BODY_PART_MASK_WIDTH //
+            ) {
+                // Reject non-tracker or out-of-range body parts
+                // See comment in BoneRoutingSettingsResponse handler
                 continue;
+            }
 
             bool tracker_enabled = body_part_mask_ & (static_cast<uint64_t>(1) << std::to_underlying(body_part));
             if (!tracker_enabled)
