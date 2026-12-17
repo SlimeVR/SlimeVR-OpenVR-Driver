@@ -23,6 +23,8 @@ enum class LogLevel : std::uint8_t {
 class Logger {
 private:
     static constexpr LogLevel DefaultLogLevel = LogLevel::Info;
+    //! Maximum size of log file in bytes, if log file size is larger then its contents will be discarded.
+    static constexpr uintmax_t MaximumLogSize = 12 * 1000 * 1000;
 
     const std::chrono::time_zone* current_zone{ nullptr };
     LogLevel minimum_log_level_ = DefaultLogLevel;

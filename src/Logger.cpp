@@ -40,13 +40,23 @@ Logger::Logger(std::optional<std::string> log_file_name, std::optional<std::stri
 
     if (log_file_name) {
         fs::path log_path = Paths::GetLogPath() / *log_file_name;
-        log_stream_.open(log_path, std::ios::out | std::ios::app);
+        std::ios::openmode open_flags = std::ios::in | std::ios::ate;
+
+        std::error_code ec;
+        auto size = fs::file_size(log_path, ec);
+        if (!ec && size > MaximumLogSize) {
+            open_flags |= std::ios::trunc;
+        }
+
+        log_stream_.open(log_path, open_flags);
         if (log_stream_.fail()) {
             try {
                 Warn("Failed to open log file at path {}", log_path.string());
             } catch (std::exception& e) {
                 Warn("Failed to open log file");
             }
+        } else if (open_flags & std::ios::trunc) {
+            Info("Log file truncated (size={})", size);
         }
     }
 }
