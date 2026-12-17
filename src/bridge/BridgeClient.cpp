@@ -1,93 +1,74 @@
-/*
-    SlimeVR Code is placed under the MIT license
-    Copyright (c) 2022 SlimeVR Contributors
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in
-    all copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-    THE SOFTWARE.
-*/
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: (c) 2026 Eiren Rain and SlimeVR Contributors
 #include "BridgeClient.hpp"
+#include "bridge/BridgeTransport.hpp"
 
-using namespace std::literals::chrono_literals;
+#include <string_view>
+#include <system_error>
 
 void BridgeClient::CreateConnection() {
-    ResetBuffers();
-
-    if (!last_error_.has_value()) {
-        logger_->Log("connecting");
+    Socket fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd == InvalidSocket) {
+        int err = GetLastSocketError();
+        throw std::system_error(err, std::system_category(), "socket() failed");
     }
 
-    std::string path = GetBridgePath();
+    struct sockaddr_un addr{
+        .sun_family = AF_UNIX,
+    };
 
-    /* ipc = false -> pipe will be used for handle passing between processes? no */
-    connection_handle_ = GetLoop()->resource<uvw::pipe_handle>(false);
-    connection_handle_->on<uvw::connect_event>([this, path](const uvw::connect_event&, uvw::pipe_handle&) {
-        connection_handle_->read();
-        logger_->Log("[{}] connected", path);
-        connected_ = true;
-        last_error_ = std::nullopt;
-        OnConnect();
-    });
-    connection_handle_->on<uvw::end_event>([this, path](const uvw::end_event&, uvw::pipe_handle&) {
-        logger_->Log("[{}] disconnected", path);
-        Reconnect();
-    });
-    connection_handle_->on<uvw::data_event>([this](const uvw::data_event& event, uvw::pipe_handle&) {
-        OnRecv(event);
-    });
-    connection_handle_->on<uvw::error_event>([this, path](const uvw::error_event& event, uvw::pipe_handle&) {
-        if (!last_error_.has_value() || last_error_ != event.what() || last_path_ != path) {
-            logger_->Log("[{}] pipe error: {}", path, event.what());
-            last_error_ = event.what();
-            last_path_ = path;
+    auto try_socket_path = [&](const std::u8string_view& path) {
+        // Unix sockets in the abstract namespace start with a null character
+        auto display_path = path.starts_with(u8'\0') ? path.substr(1) : path;
+        //! @todo I don't like this cast, but it should (?) be safe when outputting to UTF-8 sink
+        logger_->Debug("Trying to connect to socket '{}'", reinterpret_cast<const char*>(display_path.data()));
+
+        if (path.size() > std::size(addr.sun_path) - 1) {
+            throw std::runtime_error("Socket path too long to fit in sun_path");
         }
-        Reconnect();
-    });
+        std::ranges::fill(addr.sun_path, '\0');
+        memcpy(addr.sun_path, path.data(), path.size());
 
-    connection_handle_->connect(path);
-}
+        int ret = connect(fd, reinterpret_cast<const struct sockaddr*>(&addr), offsetof(decltype(addr), sun_path) + path.size());
+        if (ret == SocketError) {
+            int err = GetLastSocketError();
+            throw std::system_error(err, std::system_category(), "connect() failed");
+        }
 
-void BridgeClient::ResetConnection() {
-    Reconnect();
-}
+        //! @todo I don't like this cast, but it should (?) be safe when outputting to UTF-8 sink
+        logger_->Info("Connected to '{}'", reinterpret_cast<const char*>(display_path.data()));
 
-void BridgeClient::Reconnect() {
-    CloseConnectionHandles();
-    reconnect_timeout_ = GetLoop()->resource<uvw::timer_handle>();
-    reconnect_timeout_->start(1000ms, 0ms);
-    reconnect_timeout_->on<uvw::timer_event>([this](const uvw::timer_event&, uvw::timer_handle& handle) {
-        CreateConnection();
-        handle.close();
-    });
-}
+        ret = SetNonBlocking(fd);
+        if (ret == SocketError) {
+            int err = GetLastSocketError();
+            logger_->Warn("Failed to set socket into non-blocking mode: {}", std::error_code(err, std::system_category()).message());
+        }
+    };
 
-void BridgeClient::CloseConnectionHandles() {
-    if (connection_handle_)
-        connection_handle_->close();
-    if (reconnect_timeout_)
-        reconnect_timeout_->close();
-    connected_ = false;
-}
+#ifdef __linux__
+    try {
+        // Try abstract path first.
+        constexpr char8_t socket_name[] = u8"\0" SLIMEVR_RPC_SOCKET_NAME;
+        try_socket_path({ socket_name, std::size(socket_name) - 1 });
+    } catch (std::exception& e) {
+        logger_->Debug("Failed to connect to abstract socket: {}", e.what());
+        // Then try filesystem-backed path.
+        try {
+            try_socket_path(GetSocketPath().u8string());
+        } catch (...) {
+            CloseSocket(fd);
+            throw;
+        }
+    }
+#else
+    try {
+        try_socket_path(GetSocketPath().u8string());
+    } catch (...) {
+        CloseSocket(fd);
+        throw;
+    }
+#endif
 
-void BridgeClient::SendVersion() {
-    messages::ProtobufMessage* message = google::protobuf::Arena::Create<messages::ProtobufMessage>(&arena_);
-    messages::Version* version = google::protobuf::Arena::Create<messages::Version>(&arena_);
-    message->set_allocated_version(version);
-    version->set_protocol_version(PROTOCOL_VERSION);
-    SendBridgeMessage(*message);
-    arena_.Reset();
+    // Success
+    fd_ = fd;
 }

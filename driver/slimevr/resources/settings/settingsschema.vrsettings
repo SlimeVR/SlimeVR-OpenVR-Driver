@@ -4,6 +4,27 @@
         "show_without_hmd": true,
         "values": [
             {
+                "name": "/settings/driver_slimevr/trackerModel",
+                "control": "select",
+                "label": "Tracker Model",
+                "options": [
+                    {
+                        "label": "Nighty",
+                        "value": "{slimevr}/rendermodels/nighty_tracker"
+                    },
+                    {
+                        "label": "Vive 1.0",
+                        "value": "{htc}/rendermodels/vr_tracker_vive_1_0"
+                    },
+                    {
+                        "label": "Vive 3.0",
+                        "value": "{htc}/rendermodels/vr_tracker_vive_3_0"
+                    }
+                ],
+                "advanced_only": false,
+                "requires_restart": true
+            },
+            {
                 "name": "/settings/driver_slimevr/emulateVives",
                 "control": "toggle",
                 "label": "Compatibility Mode",
