@@ -21,6 +21,7 @@
 #include <solarxr_protocol/generated/all_generated.h>
 
 #include "CoordinateUtils.hpp"
+#include "Hooking.hpp"
 #include "Logger.hpp"
 #include "bridge/BridgeClient.hpp"
 
@@ -73,6 +74,10 @@ private:
     std::jthread pose_request_thread_;
     void RunPoseRequestThread(std::stop_token stop);
 
+    // Flags to tell hooking to re-calculate hand bone to raw pose offset
+    //! @todo Make this less ugly
+    bool calculate_raw_pose_offset_next_skeleton_frame_[2]{};
+
     uint64_t body_part_mask_ = 0;
     static constexpr auto BODY_PART_MASK_WIDTH = std::numeric_limits<decltype(body_part_mask_)>::digits;
 
@@ -83,6 +88,7 @@ private:
 
     solarxr_protocol::datatypes::BodyPart GetRoleForDevice(vr::TrackedDeviceIndex_t index) const;
 
+    std::shared_ptr<Hooking> hooking_ = nullptr;
     std::shared_ptr<BridgeClient> bridge_ = nullptr;
     std::shared_ptr<Logger> logger_ = std::make_shared<Logger>("slimevr-openvr-driver.log");
 
