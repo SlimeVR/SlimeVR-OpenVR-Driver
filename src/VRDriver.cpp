@@ -727,10 +727,18 @@ std::optional<UniverseTranslation> VRDriver::SearchUniverses(uint64_t target) {
     vr::PropertyContainerHandle_t hmd_prop_container = vr::VRProperties()->TrackedDeviceToPropertyContainer(vr::k_unTrackedDeviceIndex_Hmd);
     auto driver_chap_json = vr::VRProperties()->GetStringProperty(hmd_prop_container, vr::Prop_DriverProvidedChaperoneJson_String);
     if (driver_chap_json != "") {
+        static int last_parse_error{ 0 };
+
         try {
             auto driver_res = SearchUniverse(nlohmann::json::parse(driver_chap_json), target);
+            last_parse_error = 0;
             if (driver_res.has_value()) {
                 return driver_res.value();
+            }
+        } catch (nlohmann::json::exception& e) {
+            if (e.id != last_parse_error) {
+                logger_->Error("Parse error loading driver-provided chaperone JSON: {}", e.what());
+                last_parse_error = e.id;
             }
         } catch (std::exception& e) {
             logger_->Error("Error loading driver-provided chaperone JSON: {}", e.what());
@@ -739,11 +747,19 @@ std::optional<UniverseTranslation> VRDriver::SearchUniverses(uint64_t target) {
 
     auto driver_chap_path = vr::VRProperties()->GetStringProperty(hmd_prop_container, vr::Prop_DriverProvidedChaperonePath_String);
     if (driver_chap_path != "") {
+        static int last_parse_error{ 0 };
+
         try {
             std::ifstream f(driver_chap_path);
             auto driver_res = SearchUniverse(nlohmann::json::parse(f), target);
+            last_parse_error = 0;
             if (driver_res.has_value()) {
                 return driver_res.value();
+            }
+        } catch (nlohmann::json::exception& e) {
+            if (e.id != last_parse_error) {
+                logger_->Error("Parse error loading chaperone from driver-provided path: {}", e.what());
+                last_parse_error = e.id;
             }
         } catch (std::exception& e) {
             logger_->Error("Error loading chaperone from driver-provided path {}: {}", driver_chap_path, e.what());
@@ -752,9 +768,20 @@ std::optional<UniverseTranslation> VRDriver::SearchUniverses(uint64_t target) {
 
     std::error_code ec; // so exists doesn't throw
     if (default_chap_path_.has_value() && std::filesystem::exists(default_chap_path_.value(), ec)) {
+        static int last_parse_error{ 0 };
+
         try {
             std::ifstream f(default_chap_path_.value());
-            return SearchUniverse(nlohmann::json::parse(f), target);
+            auto default_res = SearchUniverse(nlohmann::json::parse(f), target);
+            last_parse_error = 0;
+            if (default_res.has_value()) {
+                return default_res.value();
+            }
+        } catch (nlohmann::json::exception& e) {
+            if (e.id != last_parse_error) {
+                logger_->Error("Parse error loading chaperone from default path: {}", e.what());
+                last_parse_error = e.id;
+            }
         } catch (std::exception& e) {
             logger_->Error("Error loading chaperone from default path: {}", e.what());
         }
