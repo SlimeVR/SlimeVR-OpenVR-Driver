@@ -741,7 +741,7 @@ std::optional<UniverseTranslation> VRDriver::SearchUniverses(uint64_t target) {
     if (driver_chap_path != "") {
         try {
             std::ifstream f(driver_chap_path);
-            auto driver_res = SearchUniverse(nlohmann::json::parse(driver_chap_path), target);
+            auto driver_res = SearchUniverse(nlohmann::json::parse(f), target);
             if (driver_res.has_value()) {
                 return driver_res.value();
             }
